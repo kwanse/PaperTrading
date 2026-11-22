@@ -1,0 +1,27 @@
+# Local environment values
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.npm-cache/
+.sites-runtime/
+
+# Kotlin and Gradle build output
+.gradle/
+.kotlin/
+build/
+out/
+
+# Editor and operating system files
+.idea/
+*.iml
+.DS_Store
+
+# Local logs
+*.log
