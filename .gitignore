@@ -25,3 +25,6 @@ out/
 
 # Local logs
 *.log
+
+# Durable market journal and downloaded archives
+papertrading-server/var/

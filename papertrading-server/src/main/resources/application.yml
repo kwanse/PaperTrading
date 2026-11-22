@@ -1,0 +1,35 @@
+server:
+  port: ${PORT:8080}
+spring:
+  application:
+    name: papertrading-server
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/papertrading}
+    username: ${DATABASE_USER:papertrading}
+    password: ${DATABASE_PASSWORD:papertrading}
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 3000
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  task:
+    scheduling:
+      pool:
+        size: 6
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+market:
+  symbols: ${MARKET_SYMBOLS:BTCUSDT,ETHUSDT,SOLUSDT}
+  enabled: ${MARKET_ENABLED:true}
+  journal-path: ${MARKET_JOURNAL_PATH:./var/journal}
+  archive-path: ${MARKET_ARCHIVE_PATH:./var/archives}
+  max-pending-records: 100000
+  min-free-disk-bytes: 2147483648
+  allowed-origins: ${MARKET_ALLOWED_ORIGINS:http://127.0.0.1:5173,http://localhost:5173}
