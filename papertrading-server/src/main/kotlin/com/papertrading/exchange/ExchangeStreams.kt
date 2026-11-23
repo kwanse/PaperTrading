@@ -154,7 +154,7 @@ class ExchangeStreams(
             override fun onText(ws: WebSocket, message: CharSequence, last: Boolean): CompletionStage<*>? {
                 if (attempt != generation) return null
                 text.append(message)
-                if (last) { deliver(text.toString(), receive); text.setLength(0) }
+                if (last) { deliver(text.toString(), receive, attempt); text.setLength(0) }
                 ws.request(1)
                 return null
             }
@@ -164,18 +164,20 @@ class ExchangeStreams(
                 val bytes = ByteArray(message.remaining())
                 message.get(bytes)
                 binary.write(bytes)
-                if (last) { deliver(binary.toString(Charsets.UTF_8), receive); binary.reset() }
+                if (last) { deliver(binary.toString(Charsets.UTF_8), receive, attempt); binary.reset() }
                 ws.request(1)
                 return null
             }
 
             override fun onPing(ws: WebSocket, message: ByteBuffer): CompletionStage<*> {
+                if (attempt != generation) return CompletableFuture.completedFuture(null)
                 lastFrame = clock.millis()
                 ws.request(1)
                 return ws.sendPong(message)
             }
 
             override fun onPong(ws: WebSocket, message: ByteBuffer): CompletionStage<*>? {
+                if (attempt != generation) return null
                 lastFrame = clock.millis()
                 ws.request(1)
                 return null
@@ -188,11 +190,11 @@ class ExchangeStreams(
             override fun onError(ws: WebSocket, error: Throwable) { fail(error, attempt) }
         }
 
-        private fun deliver(message: String, receive: (JsonNode) -> Unit) {
+        private fun deliver(message: String, receive: (JsonNode) -> Unit, attempt: Long) {
             try {
                 lastFrame = clock.millis()
                 receive(mapper.readTree(message))
-            } catch (failure: Exception) { fail(failure) }
+            } catch (failure: Exception) { fail(failure, attempt) }
         }
 
         @Synchronized private fun fail(failure: Throwable, attempt: Long = generation) {
