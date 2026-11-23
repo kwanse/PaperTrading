@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { chartIntervals, intervalMilliseconds } from './market.ts';
 import type { Candle, ChartInterval } from './market.ts';
 import {
-  chartLayout, createTimeScale, formatCandleTime, getCandleX, getChartCursor, getChartPriceMarker,
-  getPriceRange, getPriceY, getTimeTicks, getViewportBounds, splitCandleSegments,
-  viewportDefaults, visibleCandles,
+  chartLayout, chartRegion, createTimeScale, formatCandleTime, getCandleX, getChartCursor, getChartPriceMarker,
+  getPriceRange, getPriceY, getTimeTicks, getViewportBounds, panPriceRange, priceMarkerPosition,
+  splitCandleSegments, viewportDefaults, visibleCandles, zoomPriceRange, zoomTimeScale,
 } from './chartGeometry.ts';
 
 // A Monday UTC boundary also exercises weekly alignment in KST.
@@ -102,9 +102,9 @@ test('pan boundaries allow the oldest loaded candle to appear without leaving th
 
 test('zoom is bounded and keeps the selected weekly timestamps on Monday boundaries', () => {
   const candles = series(100, '1W');
-  for (const slots of [1, 20, 80, 160, 1000]) {
+  for (const slots of [1, 10, 80, 500, 1000]) {
     const scale = createTimeScale({ interval: '1W', slots, end: latestTime });
-    assert.ok(scale.slots >= 20 && scale.slots <= 160);
+    assert.ok(scale.slots >= 10 && scale.slots <= 500);
     const x = getCandleX(latestTime, scale);
     const cursor = getChartCursor({ x, y: 100 }, { scale, range: getPriceRange(candles) });
     assert.equal(cursor?.time, latestTime);
@@ -162,4 +162,99 @@ test('history pages and older viewports label the visible close instead of showi
 test('missing live quotes do not silently turn a cached candle close into a current price', () => {
   assert.equal(getChartPriceMarker([bar(latestTime)], { latestTime, currentPrice: null }), null);
   assert.equal(getChartPriceMarker([], { latestTime, currentPrice: 200 }), null);
+});
+
+test('time zoom keeps the candle beneath the pointer within half a slot for every interval', () => {
+  for (const interval of chartIntervals) {
+    const scale = latestScale(series(300, interval), interval);
+    const anchorTime = scale.start + 25 * scale.duration;
+    const anchorX = getCandleX(anchorTime, scale);
+    for (const factor of [0.5, 2]) {
+      const next = createTimeScale({ interval, ...zoomTimeScale(scale, { factor, anchorX }) });
+      assert.ok(Math.abs(getCandleX(anchorTime, next) - anchorX) <= next.spacing / 2 + 1e-6);
+      assert.equal(Math.abs((next.end - scale.end) % scale.duration), 0);
+    }
+  }
+});
+
+test('time axis zoom can show all 300 loaded candles without exceeding the zoom limits', () => {
+  const candles = series(300, '1H');
+  const scale = latestScale(candles, '1H');
+  const anchorX = chartLayout.plotWidth - chartLayout.candleInset;
+  const expanded = createTimeScale({ interval: '1H', ...zoomTimeScale(scale, { factor: 100, anchorX }) });
+  const narrowed = createTimeScale({ interval: '1H', ...zoomTimeScale(scale, { factor: 0.01, anchorX }) });
+  assert.equal(expanded.slots, 500);
+  assert.equal(narrowed.slots, 10);
+  assert.equal(expanded.end, scale.end);
+  assert.equal(narrowed.end, scale.end);
+  assert.equal(visibleCandles(candles, expanded).length, 300);
+});
+
+test('small trackpad wheel movements still change the time range', () => {
+  const scale = latestScale(series(300, '1s'), '1s');
+  const anchorX = chartLayout.plotWidth / 2;
+  assert.ok(zoomTimeScale(scale, { factor: 0.999, anchorX }).slots < scale.slots);
+  assert.ok(zoomTimeScale(scale, { factor: 1.001, anchorX }).slots > scale.slots);
+  assert.equal(zoomTimeScale(scale, { factor: 1, anchorX }).slots, scale.slots);
+});
+
+test('price zoom narrows and widens the range while preserving the price under the pointer', () => {
+  const range = { minimum: 80, maximum: 120 };
+  const anchorY = getPriceY(110, range);
+  const narrowed = zoomPriceRange(range, { factor: 0.5, anchorY });
+  const expanded = zoomPriceRange(range, { factor: 2, anchorY });
+  assertClose(narrowed.maximum - narrowed.minimum, 20);
+  assertClose(expanded.maximum - expanded.minimum, 80);
+  assertClose(getPriceY(110, narrowed), anchorY);
+  assertClose(getPriceY(110, expanded), anchorY);
+  assert.deepEqual(range, { minimum: 80, maximum: 120 });
+});
+
+test('price panning moves a candle with the pointer without changing scale', () => {
+  const range = { minimum: 80, maximum: 120 };
+  const moved = panPriceRange(range, 40);
+  assertClose(moved.maximum - moved.minimum, 40);
+  assertClose(getPriceY(100, moved) - getPriceY(100, range), 40);
+  assert.deepEqual(range, { minimum: 80, maximum: 120 });
+});
+
+test('extreme price zoom remains finite and nonzero for KRW and very small USDT prices', () => {
+  const anchorY = chartLayout.plotTop + chartLayout.plotHeight / 2;
+  for (const original of [{ minimum: 99999999, maximum: 100000001 }, { minimum: 1e-8, maximum: 2e-8 }]) {
+    for (const factor of [1e-100, 1e100]) {
+      const range = zoomPriceRange(original, { factor, anchorY });
+      assert.ok(Number.isFinite(range.minimum) && Number.isFinite(range.maximum));
+      assert.ok(range.maximum > range.minimum);
+    }
+  }
+});
+
+test('current prices outside a manual range retain their values and indicate the correct edge', () => {
+  const range = { minimum: 80, maximum: 120 };
+  assert.deepEqual(priceMarkerPosition(130, range), { y: chartLayout.plotTop, outside: 'above' });
+  assert.deepEqual(priceMarkerPosition(70, range), {
+    y: chartLayout.plotTop + chartLayout.plotHeight, outside: 'below',
+  });
+  assert.equal(priceMarkerPosition(100, range).outside, null);
+  assert.deepEqual(range, { minimum: 80, maximum: 120 });
+  assert.equal(getChartPriceMarker([bar(latestTime)], { latestTime, currentPrice: 130 })?.price, 130);
+});
+
+test('crosshair reads the manually zoomed price range without changing its timestamp', () => {
+  const scale = latestScale(series(80, '1H'), '1H');
+  const range = zoomPriceRange({ minimum: 80, maximum: 120 }, { factor: 0.5, anchorY: 100 });
+  const point = { x: getCandleX(latestTime, scale), y: getPriceY(110, range) };
+  const cursor = getChartCursor(point, { scale, range });
+  assert.ok(cursor);
+  assert.equal(cursor.time, latestTime);
+  assertClose(cursor.price, 110);
+});
+
+test('time and price axes have separate hit areas from the draggable plot', () => {
+  assert.equal(chartRegion({ x: 100, y: 100 }), 'plot');
+  assert.equal(chartRegion({ x: 700, y: 100 }), 'price');
+  assert.equal(chartRegion({ x: 100, y: 330 }), 'time');
+  assert.equal(chartRegion({ x: 700, y: 330 }), null);
+  assert.equal(chartRegion({ x: 800, y: 100 }), null);
+  assert.equal(chartRegion({ x: 100, y: 400 }), null);
 });

@@ -83,7 +83,7 @@ function ChartViewport({ candles, interval, currency, coin, chartType, currentPr
     </div>
     <ChartPlot candles={visible} scale={viewport.scale} range={viewport.range} marker={viewport.marker} cursor={cursor}
       interval={interval} currency={currency} chartType={chartType}
-      dragging={viewport.dragging} interaction={viewport.interaction} />
+      dragging={viewport.dragging} interaction={viewport.interaction} onWheel={viewport.wheel} />
     {!visible.length && <div className="chart-gap-actions">
       <button disabled={!viewport.canGoBack} onClick={() => viewport.jumpToData(-1)}>이전 데이터로 이동</button>
       <button disabled={!viewport.canGoForward} onClick={() => viewport.jumpToData(1)}>다음 데이터로 이동</button>
@@ -95,19 +95,34 @@ function ChartViewport({ candles, interval, currency, coin, chartType, currentPr
 }
 
 function ViewportControls({ viewport }: { viewport: ReturnType<typeof useChartViewport> }) {
-  return <div className="chart-viewport-toolbar" aria-label="차트 표시 범위">
-    <span>{viewport.slots}봉 범위 · 드래그로 이동</span>
-    <div>
-      <button aria-label="이전 구간" title="이전 구간" disabled={!viewport.canGoBack}
-        onClick={() => viewport.pan(-1)}><ChevronLeft size={15} /></button>
-      <button aria-label="다음 구간" title="다음 구간" disabled={!viewport.canGoForward}
-        onClick={() => viewport.pan(1)}><ChevronRight size={15} /></button>
-      <button aria-label="차트 확대" title="차트 확대" disabled={viewport.slots <= viewportDefaults.minimumSlots}
-        onClick={() => viewport.zoom(-1)}><Plus size={15} /></button>
-      <button aria-label="차트 축소" title="차트 축소" disabled={viewport.slots >= viewportDefaults.maximumSlots}
-        onClick={() => viewport.zoom(1)}><Minus size={15} /></button>
-      <button className={viewport.following ? 'active' : ''} aria-label="조회한 마지막 봉 따라가기"
-        aria-pressed={viewport.following} onClick={viewport.followLatest}>끝으로</button>
+  return <>
+    <div className="chart-viewport-toolbar" aria-label="차트 표시 범위">
+      <div role="group" aria-label="기간 범위">
+        <span>기간 · {viewport.slots}봉</span>
+        <button aria-label="기간 확대" title="기간 확대" disabled={viewport.slots <= viewportDefaults.minimumSlots}
+          onClick={() => viewport.zoom(-1)}><Plus size={15} /></button>
+        <button aria-label="기간 축소" title="기간 축소" disabled={viewport.slots >= viewportDefaults.maximumSlots}
+          onClick={() => viewport.zoom(1)}><Minus size={15} /></button>
+      </div>
+      <div role="group" aria-label="가격 범위">
+        <span>가격</span>
+        <button aria-label="가격 확대" title="가격 확대" onClick={() => viewport.zoomPrice(-1)}>
+          <Plus size={15} /></button>
+        <button aria-label="가격 축소" title="가격 축소" onClick={() => viewport.zoomPrice(1)}>
+          <Minus size={15} /></button>
+        <button className={viewport.priceAutomatic ? 'active' : ''} aria-label="가격 자동 맞춤"
+          aria-pressed={viewport.priceAutomatic} onClick={viewport.autoPrice}>가격 자동</button>
+      </div>
+      <div role="group" aria-label="차트 이동과 초기화">
+        <button aria-label="이전 구간" title="이전 구간" disabled={!viewport.canGoBack}
+          onClick={() => viewport.pan(-1)}><ChevronLeft size={15} /></button>
+        <button aria-label="다음 구간" title="다음 구간" disabled={!viewport.canGoForward}
+          onClick={() => viewport.pan(1)}><ChevronRight size={15} /></button>
+        <button className={viewport.following ? 'active' : ''} aria-label="조회한 마지막 봉 따라가기"
+          aria-pressed={viewport.following} onClick={viewport.followLatest}>끝으로</button>
+        <button onClick={viewport.reset}>초기화</button>
+      </div>
     </div>
-  </div>;
+    <p className="chart-navigation-help">휠: 기간 · Shift+휠: 가격 · 축 드래그: 범위 조절 · 차트 드래그: 이동</p>
+  </>;
 }

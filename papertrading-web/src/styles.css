@@ -813,7 +813,19 @@ svg {
 .chart-viewport-toolbar > div,
 .chart-gap-actions {
   display: flex;
+  align-items: center;
   gap: 5px;
+}
+
+.chart-viewport-toolbar > div > span {
+  margin-right: 4px;
+}
+
+.chart-navigation-help {
+  margin: 8px 18px 0;
+  color: #77869b;
+  font-size: 10px;
+  line-height: 1.6;
 }
 
 .chart-viewport-toolbar button,
@@ -874,7 +886,7 @@ svg {
   height: auto;
   display: block;
   min-height: 260px;
-  touch-action: pan-y;
+  touch-action: none;
   user-select: none;
 }
 
@@ -884,6 +896,20 @@ svg {
 
 .candle-canvas.is-dragging {
   cursor: grabbing;
+}
+
+.chart-price-axis-handle,
+.candle-canvas.is-dragging-price {
+  cursor: ns-resize;
+}
+
+.chart-time-axis-handle,
+.candle-canvas.is-dragging-time {
+  cursor: ew-resize;
+}
+
+.candle-canvas.is-dragging > rect {
+  cursor: inherit;
 }
 
 .chart-crosshair line {
