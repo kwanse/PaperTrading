@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chartIntervals, intervalMilliseconds } from './market.ts';
 import type { Candle, ChartInterval } from './market.ts';
 import {
-  chartLayout, createTimeScale, formatCandleTime, getCandleX, getChartCursor,
+  chartLayout, createTimeScale, formatCandleTime, getCandleX, getChartCursor, getChartPriceMarker,
   getPriceRange, getPriceY, getTimeTicks, getViewportBounds, splitCandleSegments,
   viewportDefaults, visibleCandles,
 } from './chartGeometry.ts';
@@ -128,4 +128,38 @@ test('empty and flat-price data stay finite and cursors outside the price plot a
   for (const point of [{ x: -1, y: 100 }, { x: 700, y: 100 }, { x: 100, y: 0 }, { x: 100, y: 300 }]) {
     assert.equal(getChartCursor(point, { range, scale }), null);
   }
+});
+
+test('the live marker follows trade prices while cached candle OHLC and volume remain unchanged', () => {
+  const candles = series(80, '1s');
+  const saved = structuredClone(candles);
+  const before = getChartPriceMarker(candles, { latestTime, currentPrice: 106 });
+  const after = getChartPriceMarker(candles, { latestTime, currentPrice: 108 });
+  assert.deepEqual(before, { price: 106, kind: 'current' });
+  assert.deepEqual(after, { price: 108, kind: 'current' });
+  assert.deepEqual(candles, saved);
+});
+
+test('current price spikes stay visible on the price axis before the next candle arrives', () => {
+  const candles = [bar(latestTime)];
+  for (const price of [50, 200]) {
+    const range = getPriceRange(candles, price);
+    const y = getPriceY(price, range);
+    assert.ok(y > chartLayout.plotTop);
+    assert.ok(y < chartLayout.plotTop + chartLayout.plotHeight);
+    assert.ok(range.minimum < candles[0].low && range.maximum > candles[0].high);
+  }
+});
+
+test('history pages and older viewports label the visible close instead of showing a live price', () => {
+  const candles = series(300, '1H');
+  assert.deepEqual(getChartPriceMarker(candles, { latestTime }), { price: 105, kind: 'close' });
+  assert.deepEqual(getChartPriceMarker(candles.slice(0, 80), { latestTime, currentPrice: 200 }), {
+    price: 105, kind: 'close',
+  });
+});
+
+test('missing live quotes do not silently turn a cached candle close into a current price', () => {
+  assert.equal(getChartPriceMarker([bar(latestTime)], { latestTime, currentPrice: null }), null);
+  assert.equal(getChartPriceMarker([], { latestTime, currentPrice: 200 }), null);
 });

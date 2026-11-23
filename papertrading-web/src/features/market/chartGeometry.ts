@@ -13,6 +13,7 @@ export const chartLayout = {
 };
 
 export interface PriceRange { minimum: number; maximum: number }
+export interface ChartPriceMarker { price: number; kind: 'current' | 'close' }
 export interface ChartCursor { time: number; x: number; y: number; price: number }
 export interface ChartPoint { x: number; y: number }
 export interface TimeScale {
@@ -54,10 +55,21 @@ export function visibleCandles(candles: Candle[], scale: TimeScale) {
   return candles.filter((bar) => bar.time >= scale.start && bar.time <= scale.end);
 }
 
-export function getPriceRange(candles: Candle[]): PriceRange {
+export function getChartPriceMarker(candles: Candle[], options: {
+  latestTime: number | undefined; currentPrice?: number | null;
+}): ChartPriceMarker | null {
+  const lastVisible = candles.at(-1);
+  if (!lastVisible) return null;
+  if (lastVisible.time !== options.latestTime || options.currentPrice === undefined) {
+    return { price: lastVisible.close, kind: 'close' };
+  }
+  return options.currentPrice === null ? null : { price: options.currentPrice, kind: 'current' };
+}
+
+export function getPriceRange(candles: Candle[], markerPrice?: number): PriceRange {
   if (candles.length === 0) return { minimum: 0, maximum: 1 };
-  const high = Math.max(...candles.map((bar) => bar.high));
-  const low = Math.min(...candles.map((bar) => bar.low));
+  const high = Math.max(markerPrice ?? -Infinity, ...candles.map((bar) => bar.high));
+  const low = Math.min(markerPrice ?? Infinity, ...candles.map((bar) => bar.low));
   const padding = Math.max((high - low) * 0.1, high * 0.0001, 1e-8);
   return { maximum: high + padding, minimum: low - padding };
 }

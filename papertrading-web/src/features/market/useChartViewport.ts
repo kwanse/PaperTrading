@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { Candle, ChartInterval } from './market';
 import {
-  chartLayout, createTimeScale, getChartCursor, getPriceRange, getViewportBounds,
+  chartLayout, createTimeScale, getChartCursor, getChartPriceMarker, getPriceRange, getViewportBounds,
   viewportDefaults, visibleCandles,
 } from './chartGeometry';
 import type { ChartPoint } from './chartGeometry';
@@ -13,7 +13,10 @@ function pointerPoint(event: PointerEvent<SVGSVGElement>): ChartPoint | null {
   return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
 }
 
-export function useChartViewport(candles: Candle[], interval: ChartInterval) {
+export function useChartViewport(candles: Candle[], options: {
+  interval: ChartInterval; currentPrice?: number | null;
+}) {
+  const { interval, currentPrice } = options;
   const [slots, setSlots] = useState<number>(viewportDefaults.slots);
   const [end, setEnd] = useState<number | null>(null);
   const [pointer, setPointer] = useState<ChartPoint | null>(null);
@@ -23,7 +26,8 @@ export function useChartViewport(candles: Candle[], interval: ChartInterval) {
   const clampEnd = (value: number) => Math.max(bounds.minimum, Math.min(bounds.maximum, value));
   const scale = createTimeScale({ interval, slots, end: clampEnd(end ?? bounds.maximum) });
   const visible = visibleCandles(candles, scale);
-  const range = getPriceRange(visible);
+  const marker = getChartPriceMarker(visible, { latestTime: candles.at(-1)?.time, currentPrice });
+  const range = getPriceRange(visible, marker?.price);
   const cursor = pointer && visible.length ? getChartCursor(pointer, { range, scale }) : null;
 
   function pan(direction: -1 | 1) {
@@ -85,7 +89,7 @@ export function useChartViewport(candles: Candle[], interval: ChartInterval) {
   }
 
   return {
-    scale, visible, range, cursor, dragging, slots, pan, zoom, followLatest, jumpToData,
+    scale, visible, range, marker, cursor, dragging, slots, pan, zoom, followLatest, jumpToData,
     following: end === null,
     canGoBack: scale.end > bounds.minimum,
     canGoForward: scale.end < bounds.maximum,

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesSelection, mergeCandles } from './liveProtocol.ts';
-import type { LiveCandle, MarketFrame } from './liveProtocol.ts';
+import { currentMarketPrice, matchesSelection, mergeCandles } from './liveProtocol.ts';
+import type { LiveCandle, MarketFrame, Ticker, Trade } from './liveProtocol.ts';
 
 function bar(time: number, volume = 2): LiveCandle {
   return { time, open: 10, high: 12, low: 9, close: 11, volume, samples: 1, complete: true };
@@ -26,4 +26,39 @@ test('late messages from a previous currency or interval are rejected', () => {
   assert.equal(matchesSelection(frame, { symbol: 'BTCUSDT', currency: 'USDT', interval: '1s' }), false);
   assert.equal(matchesSelection(frame, { symbol: 'BTCUSDT', currency: 'KRW', interval: '1H' }), false);
   assert.equal(matchesSelection(frame, { symbol: 'BTCUSDT', currency: 'KRW', interval: '1s' }), true);
+});
+
+function ticker(price: number, time: number): Ticker {
+  return { symbol: 'BTCUSDT', price, time, high: 120, low: 80, volume: 1000, change: 1 };
+}
+
+function trade(price: number, time: number): Trade {
+  return { id: '101', price, time, quantity: 1, side: 'BUY' };
+}
+
+test('current price uses the latest execution even when a lagging ticker has a later event time', () => {
+  const frame = { ticker: ticker(100, 2500), trades: [trade(105, 2000), { ...trade(99, 2000), id: '100' }] };
+  assert.deepEqual(currentMarketPrice(frame), { price: 105, time: 2000 });
+});
+
+test('current price falls back to ticker only until a trade is available', () => {
+  assert.deepEqual(currentMarketPrice({ ticker: ticker(100, 1000), trades: [] }), { price: 100, time: 1000 });
+  assert.equal(currentMarketPrice({ ticker: null, trades: [] }), null);
+  assert.equal(currentMarketPrice(null), null);
+});
+
+test('each frame updates current price without waiting for ticker or candle changes', () => {
+  const staleTicker = ticker(100, 1000);
+  const before = currentMarketPrice({ ticker: staleTicker, trades: [trade(101, 2000)] });
+  const after = currentMarketPrice({ ticker: staleTicker, trades: [trade(102, 2100)] });
+  assert.equal(before?.price, 101);
+  assert.equal(after?.price, 102);
+});
+
+test('KRW prices use the frame conversion and update when the rate changes without a new trade', () => {
+  const usdt = trade(100, 2000);
+  const before = currentMarketPrice({ ticker: null, trades: [{ ...usdt, price: 140000 }] });
+  const after = currentMarketPrice({ ticker: null, trades: [{ ...usdt, price: 141000 }] });
+  assert.deepEqual(before, { price: 140000, time: 2000 });
+  assert.deepEqual(after, { price: 141000, time: 2000 });
 });

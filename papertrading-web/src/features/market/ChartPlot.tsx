@@ -5,7 +5,7 @@ import type { Currency } from './liveProtocol';
 import {
   chartLayout, formatAxisTime, getCandleX, getPriceY, getTimeTicks, splitCandleSegments,
 } from './chartGeometry';
-import type { ChartCursor, PriceRange, TimeScale } from './chartGeometry';
+import type { ChartCursor, ChartPriceMarker, PriceRange, TimeScale } from './chartGeometry';
 import { ChartCrosshair } from './ChartCrosshair';
 import { formatPrice } from '../../shared/format';
 
@@ -13,6 +13,7 @@ interface Props {
   candles: Candle[];
   scale: TimeScale;
   range: PriceRange;
+  marker: ChartPriceMarker | null;
   cursor: ChartCursor | null;
   interval: ChartInterval;
   currency: Currency;
@@ -24,7 +25,7 @@ interface Props {
 const { width, height, plotWidth, plotTop, plotHeight, timeAxisY, volumeBottom } = chartLayout;
 
 export function ChartPlot(props: Props) {
-  const { candles, scale, range, cursor, interval, currency, chartType } = props;
+  const { candles, scale, range, marker, cursor, interval, currency, chartType } = props;
   const gradientId = useId();
   const latest = candles.at(-1);
   const description = latest
@@ -42,7 +43,7 @@ export function ChartPlot(props: Props) {
     {chartType === 'line' && <LineSeries candles={candles} interval={interval}
       scale={scale} range={range} gradientId={gradientId} />}
     <CandleSeries candles={candles} scale={scale} range={range} showCandles={chartType === 'candles'} />
-    {latest && <PriceMarker price={latest.close} range={range} currency={currency} />}
+    {marker && <PriceMarker marker={marker} range={range} currency={currency} />}
     {!latest && <text x={plotWidth / 2} y="175" textAnchor="middle" className="chart-missing-label">
       이 구간에 수집된 캔들이 없습니다
     </text>}
@@ -114,11 +115,17 @@ function CandleSeries({ candles, scale, range, showCandles }: {
   })}</>;
 }
 
-function PriceMarker({ price, range, currency }: { price: number; range: PriceRange; currency: Currency }) {
-  const y = getPriceY(price, range);
-  return <>
+function PriceMarker({ marker, range, currency }: {
+  marker: ChartPriceMarker; range: PriceRange; currency: Currency;
+}) {
+  const y = getPriceY(marker.price, range);
+  const label = marker.kind === 'current' ? '현재가' : '종가';
+  const price = formatPrice(marker.price, currency);
+  const color = marker.kind === 'current' ? '#2f9f82' : '#526278';
+  return <g aria-label={`${label} ${price} ${currency}`}>
     <line x1="0" x2={plotWidth} y1={y} y2={y} stroke="#48c7a2" strokeDasharray="4 4" opacity="0.65" />
-    <rect x={plotWidth} y={y - 11} width="98" height="23" fill="#2f9f82" rx="3" />
-    <text x={plotWidth + 7} y={y + 4} fill="#ffffff" fontSize="11">{formatPrice(price, currency)}</text>
-  </>;
+    <rect x={plotWidth} y={y - 18} width="98" height="34" fill={color} rx="3" />
+    <text x={plotWidth + 7} y={y - 5} fill="#ffffff" fontSize="9">{label}</text>
+    <text x={plotWidth + 7} y={y + 9} fill="#ffffff" fontSize="11">{price}</text>
+  </g>;
 }

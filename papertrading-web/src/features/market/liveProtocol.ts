@@ -10,6 +10,7 @@ export interface Rate { time: number; price: number; receivedAt: number }
 export interface Level { price: number; quantity: number }
 export interface Book { bids: Level[]; asks: Level[]; time: number }
 export interface Trade { id: string; price: number; quantity: number; time: number; side: 'BUY' | 'SELL' }
+export interface CurrentPrice { price: number; time: number }
 export interface MarketStatus {
   binance: boolean; upbit: boolean; enabled: boolean; storageHealthy: boolean;
   pendingLive: number; pendingHistory: number;
@@ -21,6 +22,14 @@ export interface MarketFrame {
   rate: Rate | null; status: MarketStatus; cutoff: number;
 }
 export interface CandlePage { candles: LiveCandle[]; before: number | null; cutoff: number }
+
+export function currentMarketPrice(frame: Pick<MarketFrame, 'trades' | 'ticker'> | null): CurrentPrice | null {
+  if (!frame) return null;
+  // Trades are ordered by descending exchange trade ID. Ticker time is an event time,
+  // so comparing it with trade execution time would let a delayed ticker replace a newer trade.
+  const quote = frame.trades[0] ?? frame.ticker;
+  return quote ? { price: quote.price, time: quote.time } : null;
+}
 
 export function mergeCandles(previous: LiveCandle[], incoming: LiveCandle[]) {
   if (incoming.length === 0) return previous;

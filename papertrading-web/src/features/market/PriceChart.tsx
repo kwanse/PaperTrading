@@ -14,6 +14,7 @@ interface Props {
   currency?: Currency;
   interval?: ChartInterval;
   onIntervalChange?: (interval: ChartInterval) => void;
+  currentPrice?: number | null;
 }
 
 export const PriceChart = memo(function PriceChart(props: Props) {
@@ -51,18 +52,19 @@ export const PriceChart = memo(function PriceChart(props: Props) {
     <div className="chart-caption"><strong>{coin.symbol}/{currency}</strong>
       <span>· {interval} · {props.candles ? '바이낸스' : '예시 데이터'} · KST</span></div>
     <ChartViewport key={`${coin.symbol}-${currency}-${interval}`} candles={candles}
-      interval={interval} currency={currency} coin={coin} chartType={chartType} />
+      interval={interval} currency={currency} coin={coin} chartType={chartType} currentPrice={props.currentPrice} />
   </section>;
 });
 
-function ChartViewport({ candles, interval, currency, coin, chartType }: {
+function ChartViewport({ candles, interval, currency, coin, chartType, currentPrice }: {
   candles: Candle[];
   interval: ChartInterval;
   currency: Currency;
   coin: Coin;
   chartType: 'candles' | 'line';
+  currentPrice?: number | null;
 }) {
-  const viewport = useChartViewport(candles, interval);
+  const viewport = useChartViewport(candles, { interval, currentPrice });
   const { visible, cursor } = viewport;
   const selected = cursor ? visible.find((bar) => bar.time === cursor.time) : visible.at(-1);
   const format = (value: number) => formatPrice(value, currency);
@@ -79,7 +81,7 @@ function ChartViewport({ candles, interval, currency, coin, chartType }: {
         <span>저 <b>{format(selected.low)}</b></span><span>종 <b>{format(selected.close)}</b></span>
       </> : <span>{cursor ? '해당 시간의 캔들 없음' : '이 구간에 수집된 캔들 없음'}</span>}
     </div>
-    <ChartPlot candles={visible} scale={viewport.scale} range={viewport.range} cursor={cursor}
+    <ChartPlot candles={visible} scale={viewport.scale} range={viewport.range} marker={viewport.marker} cursor={cursor}
       interval={interval} currency={currency} chartType={chartType}
       dragging={viewport.dragging} interaction={viewport.interaction} />
     {!visible.length && <div className="chart-gap-actions">
