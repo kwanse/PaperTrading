@@ -75,15 +75,16 @@ export interface Candle {
   volume: number;
 }
 
-const intervalMinutes: Record<ChartInterval, number> = {
-  '1s': 1 / 60, '15m': 15, '1H': 60, '4H': 240, '1D': 1440, '1W': 10080,
+export const intervalMilliseconds: Record<ChartInterval, number> = {
+  '1s': 1000, '15m': 900000, '1H': 3600000,
+  '4H': 14400000, '1D': 86400000, '1W': 604800000,
 };
 const MOCK_QUOTE_TIME = Date.parse('2026-11-17T14:00:00+09:00');
 const CANDLE_COUNT = 60;
 
 export function createCandles(coin: Coin, interval: ChartInterval): Candle[] {
   const scale = chartIntervals.indexOf(interval) + 1;
-  const duration = intervalMinutes[interval] * 60 * 1000;
+  const duration = intervalMilliseconds[interval];
   const weekOrigin = Date.parse('1970-01-05T00:00:00Z');
   const origin = interval === '1W' ? weekOrigin : 0;
   const lastOpenTime = Math.floor((MOCK_QUOTE_TIME - origin) / duration) * duration + origin;

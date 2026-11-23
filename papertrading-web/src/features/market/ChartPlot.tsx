@@ -1,0 +1,124 @@
+import { useId } from 'react';
+import type { SVGAttributes } from 'react';
+import type { Candle, ChartInterval } from './market';
+import type { Currency } from './liveProtocol';
+import {
+  chartLayout, formatAxisTime, getCandleX, getPriceY, getTimeTicks, splitCandleSegments,
+} from './chartGeometry';
+import type { ChartCursor, PriceRange, TimeScale } from './chartGeometry';
+import { ChartCrosshair } from './ChartCrosshair';
+import { formatPrice } from '../../shared/format';
+
+interface Props {
+  candles: Candle[];
+  scale: TimeScale;
+  range: PriceRange;
+  cursor: ChartCursor | null;
+  interval: ChartInterval;
+  currency: Currency;
+  chartType: 'candles' | 'line';
+  dragging: boolean;
+  interaction: SVGAttributes<SVGSVGElement>;
+}
+
+const { width, height, plotWidth, plotTop, plotHeight, timeAxisY, volumeBottom } = chartLayout;
+
+export function ChartPlot(props: Props) {
+  const { candles, scale, range, cursor, interval, currency, chartType } = props;
+  const gradientId = useId();
+  const latest = candles.at(-1);
+  const description = latest
+    ? `${interval}봉, 보이는 마지막 종가 ${formatPrice(latest.close, currency)} ${currency}`
+    : `${interval}봉, 이 시간 구간에 수집된 캔들이 없습니다`;
+
+  return <svg className={`candle-canvas ${props.dragging ? 'is-dragging' : ''}`}
+    viewBox={`0 0 ${width} ${height}`} role="img" aria-label={description} {...props.interaction}>
+    <defs><linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stopColor="#60ddba" stopOpacity="0.18" />
+      <stop offset="100%" stopColor="#60ddba" stopOpacity="0" />
+    </linearGradient></defs>
+    <ChartAxes scale={scale} range={range} interval={interval} currency={currency} showPrices={!!latest} />
+    <text x="220" y="148" className="chart-watermark">papertrading.</text>
+    {chartType === 'line' && <LineSeries candles={candles} interval={interval}
+      scale={scale} range={range} gradientId={gradientId} />}
+    <CandleSeries candles={candles} scale={scale} range={range} showCandles={chartType === 'candles'} />
+    {latest && <PriceMarker price={latest.close} range={range} currency={currency} />}
+    {!latest && <text x={plotWidth / 2} y="175" textAnchor="middle" className="chart-missing-label">
+      이 구간에 수집된 캔들이 없습니다
+    </text>}
+    {cursor && <ChartCrosshair cursor={cursor} currency={currency} />}
+  </svg>;
+}
+
+function ChartAxes({ scale, range, interval, currency, showPrices }: {
+  scale: TimeScale; range: PriceRange; interval: ChartInterval; currency: Currency; showPrices: boolean;
+}) {
+  return <>
+    {[0, 1, 2, 3, 4].map((step) => {
+      const value = range.maximum - (range.maximum - range.minimum) * step / 4;
+      const y = getPriceY(value, range);
+      return <g key={step}>
+        <line className="chart-grid" x1="0" x2={plotWidth} y1={y} y2={y} />
+        {showPrices && <text className="axis-label" x={plotWidth + 12} y={y + 4}>
+          {formatPrice(value, currency)}
+        </text>}
+      </g>;
+    })}
+    {getTimeTicks(scale).map((time, index) => <g key={time}>
+      <line className="chart-grid" x1={getCandleX(time, scale)} x2={getCandleX(time, scale)}
+        y1={plotTop} y2={volumeBottom} />
+      <text className="axis-label" x={getCandleX(time, scale)} y={timeAxisY}
+        textAnchor={index === 0 ? 'start' : 'end'}>{formatAxisTime(time, interval)}</text>
+    </g>)}
+  </>;
+}
+
+function LineSeries({ candles, interval, scale, range, gradientId }: {
+  candles: Candle[]; interval: ChartInterval; scale: TimeScale; range: PriceRange; gradientId: string;
+}) {
+  return <>{splitCandleSegments(candles, interval).map((segment) => {
+    const firstX = getCandleX(segment[0].time, scale);
+    if (segment.length === 1) return <circle key={segment[0].time}
+      cx={firstX} cy={getPriceY(segment[0].close, range)} r="2.5" fill="#60ddba" />;
+    const lastX = getCandleX(segment[segment.length - 1].time, scale);
+    const path = segment.map((bar, index) =>
+      `${index === 0 ? 'M' : 'L'} ${getCandleX(bar.time, scale)} ${getPriceY(bar.close, range)}`).join(' ');
+    const bottom = plotTop + plotHeight;
+    return <g key={segment[0].time}>
+      <path d={`${path} L ${lastX} ${bottom} L ${firstX} ${bottom} Z`} fill={`url(#${gradientId})`} />
+      <path d={path} fill="none" stroke="#60ddba" strokeWidth="2" />
+    </g>;
+  })}</>;
+}
+
+function CandleSeries({ candles, scale, range, showCandles }: {
+  candles: Candle[]; scale: TimeScale; range: PriceRange; showCandles: boolean;
+}) {
+  const candleWidth = scale.spacing * 0.65;
+  const maxVolume = Math.max(1e-10, ...candles.map((bar) => bar.volume));
+  return <>{candles.map((bar) => {
+    const color = bar.close >= bar.open ? '#48c7a2' : '#ed6c7d';
+    const x = getCandleX(bar.time, scale);
+    const openY = getPriceY(bar.open, range);
+    const closeY = getPriceY(bar.close, range);
+    const volumeHeight = bar.volume / maxVolume * 40;
+    return <g key={bar.time}>
+      {showCandles && <>
+        <line x1={x} x2={x} y1={getPriceY(bar.high, range)} y2={getPriceY(bar.low, range)} stroke={color} />
+        <rect x={x - candleWidth / 2} y={Math.min(openY, closeY)} width={candleWidth}
+          height={Math.max(1.5, Math.abs(openY - closeY))} fill={color} rx="0.6" />
+      </>}
+      <rect x={x - candleWidth / 2} y={volumeBottom - volumeHeight} width={candleWidth}
+        height={volumeHeight} fill={color} opacity="0.24" />
+    </g>;
+  })}</>;
+}
+
+function PriceMarker({ price, range, currency }: { price: number; range: PriceRange; currency: Currency }) {
+  const y = getPriceY(price, range);
+  return <>
+    <line x1="0" x2={plotWidth} y1={y} y2={y} stroke="#48c7a2" strokeDasharray="4 4" opacity="0.65" />
+    <rect x={plotWidth} y={y - 11} width="98" height="23" fill="#2f9f82" rx="3" />
+    <text x={plotWidth + 7} y={y + 4} fill="#ffffff" fontSize="11">{formatPrice(price, currency)}</text>
+  </>;
+}

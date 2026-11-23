@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chartIntervals, intervalMilliseconds } from './market.ts';
+import type { Candle, ChartInterval } from './market.ts';
+import {
+  chartLayout, createTimeScale, formatCandleTime, getCandleX, getChartCursor,
+  getPriceRange, getPriceY, getTimeTicks, getViewportBounds, splitCandleSegments,
+  viewportDefaults, visibleCandles,
+} from './chartGeometry.ts';
+
+// A Monday UTC boundary also exercises weekly alignment in KST.
+const latestTime = Date.parse('2026-11-23T00:00:00Z');
+
+function bar(time: number): Candle {
+  return { time, open: 100, high: 110, low: 90, close: 105, volume: 2 };
+}
+
+function series(count: number, interval: ChartInterval) {
+  const duration = intervalMilliseconds[interval];
+  return Array.from({ length: count }, (_, index) => bar(latestTime - (count - 1 - index) * duration));
+}
+
+function latestScale(candles: Candle[], interval: ChartInterval, slots = viewportDefaults.slots) {
+  const { maximum } = getViewportBounds(candles, { interval, slots });
+  return createTimeScale({ interval, slots, end: maximum });
+}
+
+function assertClose(actual: number, expected: number) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} should be close to ${expected}`);
+}
+
+for (const interval of chartIntervals) {
+  test(`${interval}: two bars and 300 bars keep the same width and right alignment`, () => {
+    const sparse = series(2, interval);
+    const dense = series(300, interval);
+    const sparseScale = latestScale(sparse, interval);
+    const denseScale = latestScale(dense, interval);
+    const previousTime = sparse[0].time;
+    const sparseSpacing = getCandleX(latestTime, sparseScale) - getCandleX(previousTime, sparseScale);
+    const denseSpacing = getCandleX(latestTime, denseScale) - getCandleX(previousTime, denseScale);
+
+    assertClose(sparseSpacing, denseSpacing);
+    assert.ok(sparseSpacing > 7 && sparseSpacing < 10);
+    assert.equal(getCandleX(latestTime, sparseScale), getCandleX(latestTime, denseScale));
+    assert.ok(getCandleX(previousTime, sparseScale) > chartLayout.plotWidth * 0.8);
+    assert.equal(visibleCandles(sparse, sparseScale).length, 2);
+    assert.ok(visibleCandles(dense, denseScale).length < 100);
+  });
+}
+
+test('an uncollected hour occupies four 15-minute slots and the cursor identifies the gap', () => {
+  const duration = intervalMilliseconds['15m'];
+  const candles = [bar(latestTime - duration * 4), bar(latestTime)];
+  const scale = latestScale(candles, '15m');
+  const gapTime = latestTime - duration * 2;
+  const x = getCandleX(gapTime, scale);
+  const cursor = getChartCursor({ x, y: 100 }, { scale, range: getPriceRange(candles) });
+
+  assertClose(getCandleX(latestTime, scale) - getCandleX(candles[0].time, scale), scale.spacing * 4);
+  assert.equal(cursor?.time, gapTime);
+  assert.equal(candles.find((candle) => candle.time === cursor?.time), undefined);
+  assert.deepEqual(visibleCandles(candles, scale), candles);
+});
+
+test('line segments stop at gaps instead of connecting prices across missing periods', () => {
+  const duration = intervalMilliseconds['1H'];
+  const candles = [0, 1, 4, 5, 9].map((hour) => bar(latestTime + hour * duration));
+  assert.deepEqual(splitCandleSegments(candles, '1H'), [
+    candles.slice(0, 2), candles.slice(2, 4), candles.slice(4),
+  ]);
+  assert.deepEqual(splitCandleSegments([], '1H'), []);
+});
+
+test('prices outside the visible window do not compress the visible price range', () => {
+  const candles = series(300, '1s');
+  candles[0] = { ...candles[0], high: 1000000, low: 1 };
+  const visible = visibleCandles(candles, latestScale(candles, '1s'));
+  const range = getPriceRange(visible);
+  assert.ok(range.maximum < 120);
+  assert.ok(range.minimum > 80);
+});
+
+test('moving into an unrecovered multi-day gap produces an empty window, not invented candles', () => {
+  const candles = [bar(Date.parse('2026-11-01T00:00:00Z')), bar(latestTime)];
+  const scale = createTimeScale({ interval: '1H', slots: 80, end: Date.parse('2026-11-12T00:00:00Z') });
+  assert.deepEqual(visibleCandles(candles, scale), []);
+  assert.equal(getTimeTicks(scale).at(-1), scale.end);
+});
+
+test('pan boundaries allow the oldest loaded candle to appear without leaving the dataset behind', () => {
+  const candles = series(300, '1H');
+  const options = { interval: '1H' as const, slots: 80 };
+  const bounds = getViewportBounds(candles, options);
+  const oldestScale = createTimeScale({ ...options, end: bounds.minimum });
+  assert.equal(oldestScale.start, candles[0].time);
+  assertClose(getCandleX(candles[0].time, oldestScale), chartLayout.candleInset);
+  assert.ok(bounds.maximum > latestTime);
+
+  const sparseBounds = getViewportBounds(series(2, '1H'), options);
+  assert.equal(sparseBounds.minimum, sparseBounds.maximum);
+});
+
+test('zoom is bounded and keeps the selected weekly timestamps on Monday boundaries', () => {
+  const candles = series(100, '1W');
+  for (const slots of [1, 20, 80, 160, 1000]) {
+    const scale = createTimeScale({ interval: '1W', slots, end: latestTime });
+    assert.ok(scale.slots >= 20 && scale.slots <= 160);
+    const x = getCandleX(latestTime, scale);
+    const cursor = getChartCursor({ x, y: 100 }, { scale, range: getPriceRange(candles) });
+    assert.equal(cursor?.time, latestTime);
+  }
+  assert.equal(formatCandleTime(latestTime), '2026-11-23 09:00:00 KST');
+});
+
+test('following a new candle moves the previous candle one slot instead of rescaling the chart', () => {
+  const candles = series(300, '1s');
+  const before = latestScale(candles, '1s');
+  const after = latestScale([...candles.slice(1), bar(latestTime + 1000)], '1s');
+  assertClose(getCandleX(latestTime, before) - getCandleX(latestTime, after), before.spacing);
+  assertClose(before.spacing, after.spacing);
+});
+
+test('empty and flat-price data stay finite and cursors outside the price plot are ignored', () => {
+  const scale = latestScale([], '1s');
+  const range = getPriceRange([]);
+  assert.ok(Number.isFinite(getCandleX(0, scale)));
+  assert.ok(Number.isFinite(getPriceY(10, { minimum: 10, maximum: 10 })));
+  for (const point of [{ x: -1, y: 100 }, { x: 700, y: 100 }, { x: 100, y: 0 }, { x: 100, y: 300 }]) {
+    assert.equal(getChartCursor(point, { range, scale }), null);
+  }
+});

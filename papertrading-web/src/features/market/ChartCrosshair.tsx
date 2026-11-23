@@ -6,8 +6,8 @@ import type { Currency } from './liveProtocol';
 const TIME_LABEL_WIDTH = 204;
 const LABEL_HEIGHT = 24;
 
-export function ChartCrosshair({ cursor, time, currency }: {
-  cursor: ChartCursor; time: number; currency: Currency;
+export function ChartCrosshair({ cursor, currency }: {
+  cursor: ChartCursor; currency: Currency;
 }) {
   const { plotWidth, plotTop, volumeBottom, timeAxisY, width } = chartLayout;
   const timeLabelX = Math.max(0, Math.min(plotWidth - TIME_LABEL_WIDTH, cursor.x - TIME_LABEL_WIDTH / 2));
@@ -21,10 +21,10 @@ export function ChartCrosshair({ cursor, time, currency }: {
         width={width - plotWidth - 1} height={LABEL_HEIGHT} rx="3" />
       <text x={plotWidth + 7} y={cursor.y} dominantBaseline="middle">{formatPrice(cursor.price, currency)}</text>
     </g>
-    <g aria-label={`시간 ${formatCandleTime(time)}`}>
+    <g aria-label={`시간 ${formatCandleTime(cursor.time)}`}>
       <rect x={timeLabelX} y={timeAxisY - LABEL_HEIGHT / 2} width={TIME_LABEL_WIDTH} height={LABEL_HEIGHT} rx="3" />
       <text x={timeLabelX + TIME_LABEL_WIDTH / 2} y={timeAxisY} textAnchor="middle" dominantBaseline="middle">
-        {formatCandleTime(time)}
+        {formatCandleTime(cursor.time)}
       </text>
     </g>
   </g>;

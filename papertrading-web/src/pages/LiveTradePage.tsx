@@ -6,7 +6,7 @@ import { LiveOrderBook, RecentTrades } from '../features/market/LiveOrderBook';
 import { CurrencySwitch, MarketConnection } from '../features/market/MarketConnection';
 import { useCurrency, useMarketFeed } from '../features/market/useMarketFeed';
 import { matchesSelection } from '../features/market/liveProtocol';
-import { mockCoins } from '../features/market/market';
+import { intervalMilliseconds, mockCoins } from '../features/market/market';
 import type { ChartInterval, Coin } from '../features/market/market';
 import type { Currency } from '../features/market/liveProtocol';
 import { formatMarketVolume, formatPrice } from '../shared/format';
@@ -36,9 +36,9 @@ function MarketDetail({ coin, currency }: { coin: Coin; currency: Currency }) {
   const ticker = frame?.ticker;
   const before = feed.history ? feed.history.before : bars[0]?.time;
   const incomplete = bars.some((bar) => !bar.complete);
-  const intervalMillis = { '1s': 1000, '15m': 900000, '1H': 3600000,
-    '4H': 14400000, '1D': 86400000, '1W': 604800000 }[interval];
-  const hasGaps = bars.some((bar, index) => index > 0 && bar.time - bars[index - 1].time > intervalMillis);
+  const hasGaps = bars.some((bar, index) =>
+    index > 0 && bar.time - bars[index - 1].time > intervalMilliseconds[interval]);
+  const chartPage = feed.history ? `history-${feed.history.candles.at(-1)?.time}` : 'live';
 
   return <>
     <MarketConnection connection={feed.connection} status={frame?.status} rate={frame?.rate} currency={currency} />
@@ -62,7 +62,7 @@ function MarketDetail({ coin, currency }: { coin: Coin; currency: Currency }) {
           {feed.loading ? '불러오는 중…' : '이전 300개'}</button>
           <button disabled={!feed.history && !feed.loading} onClick={feed.returnToLive}>최신으로</button></div>
       </div>
-      <PriceChart key={`${interval}-${feed.history ? 'history' : 'live'}`} coin={coin} candles={bars}
+      <PriceChart key={`${interval}-${chartPage}`} coin={coin} candles={bars}
         interval={interval} onIntervalChange={setInterval} currency={currency} />
       {feed.historyError && <p className="market-footnote negative" role="alert">{feed.historyError}</p>}
       {incomplete && <p className="market-footnote">진행 중이거나 일부 구간을 복구 중인 봉이 포함되어 있습니다.</p>}

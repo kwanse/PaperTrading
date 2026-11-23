@@ -1,4 +1,5 @@
-import type { ChartInterval } from './market';
+import { intervalMilliseconds } from './market.ts';
+import type { Candle, ChartInterval } from './market';
 
 export const chartLayout = {
   width: 760,
@@ -12,13 +13,69 @@ export const chartLayout = {
 };
 
 export interface PriceRange { minimum: number; maximum: number }
-export interface ChartCursor { index: number; x: number; y: number; price: number }
-interface ChartPoint { x: number; y: number }
+export interface ChartCursor { time: number; x: number; y: number; price: number }
+export interface ChartPoint { x: number; y: number }
+export interface TimeScale {
+  start: number;
+  end: number;
+  duration: number;
+  slots: number;
+  spacing: number;
+}
 
-export function getCandleX(index: number, candleCount: number) {
-  if (candleCount <= 1) return chartLayout.plotWidth / 2;
-  const width = chartLayout.plotWidth - chartLayout.candleInset * 2;
-  return chartLayout.candleInset + index * width / (candleCount - 1);
+export const viewportDefaults = { slots: 80, minimumSlots: 20, maximumSlots: 160, rightPadding: 3 };
+
+export function createTimeScale(options: { interval: ChartInterval; end: number; slots: number }): TimeScale {
+  const slots = Math.max(viewportDefaults.minimumSlots, Math.min(viewportDefaults.maximumSlots, options.slots));
+  const duration = intervalMilliseconds[options.interval];
+  return {
+    start: options.end - (slots - 1) * duration,
+    end: options.end,
+    duration,
+    slots,
+    spacing: (chartLayout.plotWidth - chartLayout.candleInset * 2) / (slots - 1),
+  };
+}
+
+export function getViewportBounds(candles: Candle[], options: { interval: ChartInterval; slots: number }) {
+  const duration = intervalMilliseconds[options.interval];
+  const first = candles[0]?.time ?? 0;
+  const last = candles.at(-1)?.time ?? 0;
+  const maximum = last + viewportDefaults.rightPadding * duration;
+  const minimum = Math.min(maximum, first + (options.slots - 1) * duration);
+  return { minimum, maximum };
+}
+
+export function getCandleX(time: number, scale: TimeScale) {
+  return chartLayout.candleInset + (time - scale.start) / scale.duration * scale.spacing;
+}
+
+export function visibleCandles(candles: Candle[], scale: TimeScale) {
+  return candles.filter((bar) => bar.time >= scale.start && bar.time <= scale.end);
+}
+
+export function getPriceRange(candles: Candle[]): PriceRange {
+  if (candles.length === 0) return { minimum: 0, maximum: 1 };
+  const high = Math.max(...candles.map((bar) => bar.high));
+  const low = Math.min(...candles.map((bar) => bar.low));
+  const padding = Math.max((high - low) * 0.1, high * 0.0001, 1e-8);
+  return { maximum: high + padding, minimum: low - padding };
+}
+
+export function splitCandleSegments(candles: Candle[], interval: ChartInterval) {
+  const segments: Candle[][] = [];
+  candles.forEach((bar, index) => {
+    if (index === 0 || bar.time - candles[index - 1].time !== intervalMilliseconds[interval]) {
+      segments.push([]);
+    }
+    segments[segments.length - 1].push(bar);
+  });
+  return segments;
+}
+
+export function getTimeTicks(scale: TimeScale) {
+  return Array.from({ length: 5 }, (_, step) =>
+    scale.start + Math.round((scale.slots - 1) * step / 4) * scale.duration);
 }
 
 export function getPriceY(price: number, range: PriceRange) {
@@ -27,15 +84,14 @@ export function getPriceY(price: number, range: PriceRange) {
   return chartLayout.plotTop + fraction * chartLayout.plotHeight;
 }
 
-export function getChartCursor(point: ChartPoint, options: { range: PriceRange; candleCount: number }) {
+export function getChartCursor(point: ChartPoint, options: { range: PriceRange; scale: TimeScale }) {
   const { plotWidth, plotTop, plotHeight, candleInset } = chartLayout;
-  const { range, candleCount } = options;
-  if (candleCount === 0) return null;
+  const { range, scale } = options;
   if (point.x < 0 || point.x > plotWidth || point.y < plotTop || point.y > plotTop + plotHeight) return null;
-  const position = (point.x - candleInset) / (plotWidth - candleInset * 2);
-  const index = Math.max(0, Math.min(candleCount - 1, Math.round(position * (candleCount - 1))));
+  const slot = Math.max(0, Math.min(scale.slots - 1, Math.round((point.x - candleInset) / scale.spacing)));
+  const time = scale.start + slot * scale.duration;
   const price = range.maximum - (point.y - plotTop) / plotHeight * (range.maximum - range.minimum);
-  return { index, x: getCandleX(index, candleCount), y: point.y, price };
+  return { time, x: getCandleX(time, scale), y: point.y, price };
 }
 
 const candleDateFormatter = new Intl.DateTimeFormat('sv-SE', {
@@ -43,10 +99,11 @@ const candleDateFormatter = new Intl.DateTimeFormat('sv-SE', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 const axisTimeFormatter = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
-const axisDateFormatter = new Intl.DateTimeFormat('en-US', {
   timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const axisDateFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Seoul', year: '2-digit', month: '2-digit', day: '2-digit',
 });
 
 export function formatCandleTime(time: number) {
@@ -55,6 +112,6 @@ export function formatCandleTime(time: number) {
 
 export function formatAxisTime(time: number, interval: ChartInterval) {
   if (interval === '1s') return new Date(time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul' });
-  const formatter = interval === '15m' || interval === '1H' ? axisTimeFormatter : axisDateFormatter;
+  const formatter = interval === '1D' || interval === '1W' ? axisDateFormatter : axisTimeFormatter;
   return formatter.format(time);
 }
