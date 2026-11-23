@@ -108,4 +108,34 @@ class BatchWriterTest {
                 .isEqualByComparingTo("147000")
         }
     }
+
+    @Test fun `older archive cannot overwrite REST confirmed prices`() {
+        DurableJournal(directory, jacksonObjectMapper(), JournalLimits(100, 0)).use { journal ->
+            journal.append(listOf(record(3)))
+            writer.flush(journal)
+            journal.append(listOf(record(8).copy(source = Source.ARCHIVE, revision = 99999)))
+            writer.flush(journal)
+            while (materializer.next()) { }
+            val key = CandleKey("BTCUSDT", QuoteCurrency.USDT, Interval.SECOND)
+            assertThat(store.page(CandleQuery(key, clock.millis())).single().volume)
+                .isEqualByComparingTo("3")
+        }
+    }
+
+    @Test fun `FX correction rebuilds existing won prices without changing base quantity`() {
+        DurableJournal(directory, jacksonObjectMapper(), JournalLimits(100, 0)).use { journal ->
+            val fx = JournalRecord(RecordKind.FX, time = time - 1000, rate = 1400.toBigDecimal(), revision = 1)
+            journal.append(listOf(record(), fx, JournalRecord(RecordKind.COVERAGE,
+                coverage = Coverage("fx:recent", time - 1000, time + 1000, time + 1000))))
+            writer.flush(journal)
+            while (materializer.next()) { }
+            journal.append(listOf(fx.copy(rate = 1500.toBigDecimal(), revision = 2)))
+            writer.flush(journal)
+            while (materializer.next()) { }
+            val key = CandleKey("BTCUSDT", QuoteCurrency.KRW, Interval.SECOND)
+            val result = store.page(CandleQuery(key, clock.millis())).single()
+            assertThat(result.close).isEqualByComparingTo("157500")
+            assertThat(result.volume).isEqualByComparingTo("2")
+        }
+    }
 }

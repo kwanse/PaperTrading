@@ -87,7 +87,7 @@ class BatchWriter(private val store: CandleStore, private val clock: Clock) {
             """INSERT INTO fx_rate VALUES (?,?,?,?) ON CONFLICT (open_time) DO UPDATE SET
                 close=EXCLUDED.close,source_rank=EXCLUDED.source_rank,revision=EXCLUDED.revision
                 WHERE (EXCLUDED.source_rank,EXCLUDED.revision)>(fx_rate.source_rank,fx_rate.revision)""",
-            records.map { arrayOf(it.time, it.rate!!, it.source.rank, it.revision) },
+            records.map { arrayOf<Any>(it.time, it.rate!!, it.source.rank, it.revision) },
         )
         val last = records.maxOf { it.time }
         val next = store.jdbc.query(
