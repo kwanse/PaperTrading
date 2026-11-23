@@ -5,7 +5,8 @@ import type { Coin } from './market';
 import { rankCoins, RANKING_LIMIT } from './rankings';
 import type { RankingCategory } from './rankings';
 import { Change, CoinIcon } from '../../shared/ui';
-import { formatMoney } from '../../shared/format';
+import { formatPrice } from '../../shared/format';
+import type { Currency } from './liveProtocol';
 
 interface RankingSection {
   category: RankingCategory;
@@ -39,7 +40,7 @@ const rankingSections: RankingSection[] = [
   },
 ];
 
-function RankingRow({ coin, rank }: { coin: Coin; rank: number }) {
+function RankingRow({ coin, rank, currency }: { coin: Coin; rank: number; currency: Currency }) {
   return <li>
     <Link className="ranking-row" to={`/markets/${coin.symbol}`} aria-label={`${coin.name} 상세 거래`}>
       <span className={`ranking-number ${rank <= 3 ? 'leading' : ''}`}>{rank}</span>
@@ -47,13 +48,15 @@ function RankingRow({ coin, rank }: { coin: Coin; rank: number }) {
         <CoinIcon coin={coin} small />
         <span><strong>{coin.symbol}</strong><small>{coin.name}</small></span>
       </span>
-      <span className="ranking-price">{formatMoney(coin.price)}</span>
+      <span className="ranking-price">{formatPrice(coin.price, currency)}</span>
       <Change value={coin.change} />
     </Link>
   </li>;
 }
 
-function RankingCard({ coins, section }: { coins: readonly Coin[]; section: RankingSection }) {
+function RankingCard({ coins, section, currency }: {
+  coins: readonly Coin[]; section: RankingSection; currency: Currency;
+}) {
   const ranked = rankCoins(coins, section.category);
   const Icon = section.icon;
   const titleId = `ranking-${section.category}-title`;
@@ -64,10 +67,10 @@ function RankingCard({ coins, section }: { coins: readonly Coin[]; section: Rank
       <div><h3 id={titleId}>{section.title}</h3><p>{section.description}</p></div>
     </div>
     <div className="ranking-columns" aria-hidden="true">
-      <span>#</span><span>종목</span><span>현재가 (KRW)</span><span>24h 등락률</span>
+      <span>#</span><span>종목</span><span>현재가 ({currency})</span><span>24h 등락률</span>
     </div>
     {ranked.length > 0 ? <ol className="ranking-list" aria-label={section.title}>
-      {ranked.map((coin, index) => <RankingRow key={coin.symbol} coin={coin} rank={index + 1} />)}
+      {ranked.map((coin, index) => <RankingRow key={coin.symbol} coin={coin} rank={index + 1} currency={currency} />)}
     </ol> : <div className="empty-state">{section.emptyMessage}</div>}
     <div className="ranking-card-footer">
       <span>{ranked.length}개 종목 · 최대 {RANKING_LIMIT}개</span>
@@ -76,7 +79,9 @@ function RankingCard({ coins, section }: { coins: readonly Coin[]; section: Rank
   </section>;
 }
 
-export function TradingData({ coins }: { coins: readonly Coin[] }) {
+export function TradingData({ coins, currency = 'KRW', live = false }: {
+  coins: readonly Coin[]; currency?: Currency; live?: boolean;
+}) {
   const gainers = coins.filter((coin) => coin.change > 0).length;
   const losers = coins.filter((coin) => coin.change < 0).length;
   const unchanged = coins.length - gainers - losers;
@@ -85,20 +90,22 @@ export function TradingData({ coins }: { coins: readonly Coin[] }) {
     <div className="trading-data-heading">
       <div><span className="eyebrow">MARKET RANKINGS</span><h2 id="trading-data-title">Trading Data</h2>
         <p>거래가 활발한 코인부터 상승·하락 종목까지, 시장의 움직임을 살펴보세요.</p></div>
-      <span className="ranking-period"><Clock3 size={13} aria-hidden="true" /> 24시간 <i /> KRW 마켓</span>
+      <span className="ranking-period"><Clock3 size={13} aria-hidden="true" /> 24시간 <i /> {currency} 표시</span>
     </div>
-    <div className="market-breadth" aria-label="예시 시장 현황">
+    <div className="market-breadth" aria-label="시장 현황">
       <span>마켓 현황 <strong>{coins.length}<small>개 종목</small></strong></span>
       <span className="positive"><ArrowUpRight size={15} aria-hidden="true" /> 상승 <strong>{gainers}</strong></span>
       <span className="negative"><ArrowDownRight size={15} aria-hidden="true" /> 하락 <strong>{losers}</strong></span>
       <span>보합 <strong>{unchanged}</strong></span>
-      <span className="ranking-data-label">예시 데이터</span>
+      <span className="ranking-data-label">{live ? '바이낸스 현물' : '예시 데이터'}</span>
     </div>
     <div className="ranking-grid">
-      {rankingSections.map((section) => <RankingCard key={section.category} coins={coins} section={section} />)}
+      {rankingSections.map((section) => <RankingCard key={section.category} coins={coins}
+        section={section} currency={currency} />)}
     </div>
     <p className="ranking-note"><Info size={14} aria-hidden="true" />
-      연습용 예시 시세입니다. Hot Coins는 24시간 거래대금을 기준으로 정렬합니다.
+      {live ? '수집 중인 종목 기준입니다. 등락률은 USDT 기준이며 원화 가격은 현재 테더 가격으로 환산합니다.'
+        : '연습용 예시 시세입니다.'} Hot Coins는 24시간 거래대금 순입니다.
     </p>
   </section>;
 }

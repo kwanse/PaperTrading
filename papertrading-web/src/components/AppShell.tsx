@@ -41,10 +41,11 @@ export function DemoNotice() {
   </div>;
 }
 
-export function PageHeading({ title, subtitle, parent }: {
+export function PageHeading({ title, subtitle, parent, statusLabel = '예시 시세 · KRW 마켓' }: {
   title: string;
   subtitle: string;
   parent?: { to: string; label: string };
+  statusLabel?: string;
 }) {
   return <div className="page-heading"><div>
     <div className="breadcrumb">
@@ -53,7 +54,7 @@ export function PageHeading({ title, subtitle, parent }: {
     </div>
     <h1>{title}<span className="heading-dot" /></h1>
     <p>{subtitle}</p>
-  </div><span className="sample-label"><span /> 예시 시세 · KRW 마켓</span></div>;
+  </div><span className="sample-label"><span /> {statusLabel}</span></div>;
 }
 
 export function Footer() {
@@ -73,8 +74,9 @@ export function Footer() {
       <p>가상 원화와 예시 보유 자산을 합쳐 1,000만 원으로 시작합니다.</p>
       <ol><li>마켓에서 관심 있는 코인을 찾아보세요.</li><li>종목을 선택하고 상세 화면에서 시장가 주문을 해보세요.</li>
         <li>내 자산에서 보유 현황과 거래 내역을 확인하세요.</li></ol>
-      <div className="help-note">모든 시세·차트·호가는 예시 데이터입니다. 주문은 표시 가격으로 즉시 체결되며,
-        수수료는 0.05%, 최소 주문 금액은 5,000원입니다. 새로고침하면 연습 내역이 초기화됩니다.</div>
+      <div className="help-note">마켓은 서버에 연결되면 바이낸스 시세를 표시합니다. 원화는 업비트 테더 가격으로 환산합니다.
+        내 자산은 연습용 예시 계정이며 새로고침하면 초기화됩니다. 예시 모드의 주문 수수료는 0.05%,
+        최소 주문 금액은 5,000원입니다.</div>
       <button className="primary-button" onClick={() => dialogRef.current?.close()}>
         연습 시작하기 <ArrowUpRight size={16} />
       </button>

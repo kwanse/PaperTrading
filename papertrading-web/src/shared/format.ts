@@ -1,5 +1,15 @@
 export const formatMoney = (value: number) => Math.round(value).toLocaleString('ko-KR');
 
+export function formatPrice(value: number, currency: 'USDT' | 'KRW' = 'USDT') {
+  if (!Number.isFinite(value)) return '—';
+  const digits = currency === 'KRW' && value >= 1 ? 0 : (Math.abs(value) >= 1 ? 2 : 8);
+  return value.toLocaleString('ko-KR', { maximumFractionDigits: digits });
+}
+
+export const formatMarketVolume = (value: number) => value.toLocaleString('ko-KR', {
+  notation: 'compact', maximumFractionDigits: 2,
+});
+
 export const formatQuantity = (value: number) => value.toLocaleString('en-US', {
   maximumFractionDigits: 8,
 });

@@ -3292,3 +3292,43 @@ svg {
     scroll-behavior: auto !important;
   }
 }
+:root { --market-accent: #60ddba; }
+
+.live-market-toolbar, .market-connection, .history-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  margin: 16px 0; font-size: 12px; color: #98a5b7;
+}
+.currency-switch { display: flex; padding: 4px; border: 1px solid #2a3545; border-radius: 9px; gap: 4px; }
+.currency-switch button, .history-toolbar button {
+  color: #a8b5c6; border: 0; border-radius: 6px; background: #192332; padding: 8px 14px; cursor: pointer;
+}
+.currency-switch button.active { color: #0b211b; background: var(--market-accent); font-weight: 700; }
+.history-toolbar > div { display: flex; gap: 8px; }
+.history-toolbar button:disabled { opacity: 0.4; cursor: default; }
+.market-connection { padding: 12px 16px; border: 1px solid #2a3545; border-radius: 9px; background: #131c28; }
+.market-connection i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #e9b45b; margin-right: 8px; }
+.market-connection.ready i { background: var(--market-accent); }
+.market-footnote { font-size: 12px; line-height: 1.8; color: #99a6b8; margin: 12px 0 20px; }
+.chart-empty { min-height: 330px; display: grid; place-items: center; text-align: center; padding: 32px; color: #99a6b8; }
+.live-trading-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
+.live-trading-layout > div { min-width: 0; }
+.live-market-depth { display: grid; gap: 16px; }
+.live-book-half { max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
+.live-order-book .book-row, .recent-trades .book-row { min-height: 25px; font-size: 11px; }
+.recent-trades-scroll { max-height: 280px; overflow-y: auto; scrollbar-width: thin; }
+.recent-trades .panel-title, .recent-trades .book-head { padding: 14px 16px; }
+.recent-trades .book-row { padding: 5px 16px; }
+.live-account-note { padding: 24px; margin-top: 20px; }
+.live-account-note h2 { font-size: 15px; margin: 0; }
+.live-account-note p { font-size: 13px; color: #99a6b8; }
+.live-account-note a { font-size: 12px; color: var(--market-accent); }
+.quote-source { font-size: 14px; color: #4a665f; font-weight: 700; letter-spacing: 3px; }
+@media (max-width: 1100px) {
+  .live-trading-layout { grid-template-columns: minmax(0, 1fr); }
+  .live-market-depth { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .live-market-depth { grid-template-columns: minmax(0, 1fr); }
+  .market-connection { align-items: start; flex-direction: column; gap: 8px; }
+  .history-toolbar { flex-wrap: wrap; }
+}

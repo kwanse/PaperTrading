@@ -64,7 +64,7 @@ export function matchesCoin(coin: Coin, query: string) {
   return `${coin.symbol} ${coin.name} ${coin.englishName}`.toLowerCase().includes(normalized);
 }
 
-export const chartIntervals = ['15분', '1시간', '4시간', '1일'] as const;
+export const chartIntervals = ['1s', '15m', '1H', '4H', '1D', '1W'] as const;
 export type ChartInterval = typeof chartIntervals[number];
 export interface Candle {
   time: number;
@@ -75,15 +75,18 @@ export interface Candle {
   volume: number;
 }
 
-const intervalMinutes: Record<ChartInterval, number> = { '15분': 15, '1시간': 60, '4시간': 240, '1일': 1440 };
+const intervalMinutes: Record<ChartInterval, number> = {
+  '1s': 1 / 60, '15m': 15, '1H': 60, '4H': 240, '1D': 1440, '1W': 10080,
+};
 const MOCK_QUOTE_TIME = Date.parse('2026-11-17T14:00:00+09:00');
-const KST_OFFSET = 9 * 60 * 60 * 1000;
 const CANDLE_COUNT = 60;
 
 export function createCandles(coin: Coin, interval: ChartInterval): Candle[] {
   const scale = chartIntervals.indexOf(interval) + 1;
   const duration = intervalMinutes[interval] * 60 * 1000;
-  const lastOpenTime = Math.floor((MOCK_QUOTE_TIME + KST_OFFSET) / duration) * duration - KST_OFFSET;
+  const weekOrigin = Date.parse('1970-01-05T00:00:00Z');
+  const origin = interval === '1W' ? weekOrigin : 0;
+  const lastOpenTime = Math.floor((MOCK_QUOTE_TIME - origin) / duration) * duration + origin;
   let previous = coin.price * (1 - 0.025 * scale);
   const candles = Array.from({ length: CANDLE_COUNT }, (_, index) => {
     const wave = Math.sin(index * 1.87 + scale) * 0.003 + Math.cos(index * 0.61) * 0.002;

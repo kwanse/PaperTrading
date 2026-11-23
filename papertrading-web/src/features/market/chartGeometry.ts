@@ -16,11 +16,13 @@ export interface ChartCursor { index: number; x: number; y: number; price: numbe
 interface ChartPoint { x: number; y: number }
 
 export function getCandleX(index: number, candleCount: number) {
+  if (candleCount <= 1) return chartLayout.plotWidth / 2;
   const width = chartLayout.plotWidth - chartLayout.candleInset * 2;
   return chartLayout.candleInset + index * width / (candleCount - 1);
 }
 
 export function getPriceY(price: number, range: PriceRange) {
+  if (range.maximum === range.minimum) return chartLayout.plotTop + chartLayout.plotHeight / 2;
   const fraction = (range.maximum - price) / (range.maximum - range.minimum);
   return chartLayout.plotTop + fraction * chartLayout.plotHeight;
 }
@@ -28,6 +30,7 @@ export function getPriceY(price: number, range: PriceRange) {
 export function getChartCursor(point: ChartPoint, options: { range: PriceRange; candleCount: number }) {
   const { plotWidth, plotTop, plotHeight, candleInset } = chartLayout;
   const { range, candleCount } = options;
+  if (candleCount === 0) return null;
   if (point.x < 0 || point.x > plotWidth || point.y < plotTop || point.y > plotTop + plotHeight) return null;
   const position = (point.x - candleInset) / (plotWidth - candleInset * 2);
   const index = Math.max(0, Math.min(candleCount - 1, Math.round(position * (candleCount - 1))));
@@ -37,7 +40,7 @@ export function getChartCursor(point: ChartPoint, options: { range: PriceRange; 
 
 const candleDateFormatter = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 const axisTimeFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -51,6 +54,7 @@ export function formatCandleTime(time: number) {
 }
 
 export function formatAxisTime(time: number, interval: ChartInterval) {
-  const formatter = interval === '15분' || interval === '1시간' ? axisTimeFormatter : axisDateFormatter;
+  if (interval === '1s') return new Date(time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul' });
+  const formatter = interval === '15m' || interval === '1H' ? axisTimeFormatter : axisDateFormatter;
   return formatter.format(time);
 }

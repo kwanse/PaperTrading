@@ -10,6 +10,8 @@ import type { TradingDemo } from '../features/trading/useTradingDemo';
 import type { Coin } from '../features/market/market';
 import { Change, CoinIcon, FavoriteButton } from '../shared/ui';
 import { formatMoney, formatVolume } from '../shared/format';
+import { isLiveMarket } from '../features/market/useMarketFeed';
+import { LiveTradePage } from './LiveTradePage';
 
 function QuoteHeader({ coin, demo }: { coin: Coin; demo: TradingDemo }) {
   return <section className="panel quote-header">
@@ -29,6 +31,7 @@ function QuoteHeader({ coin, demo }: { coin: Coin; demo: TradingDemo }) {
 export function TradePage({ demo, onSuccess }: { demo: TradingDemo; onSuccess: (message: string) => void }) {
   const { symbol = 'BTC' } = useParams();
   const coin = demo.coins.find((item) => item.symbol === symbol);
+  if (isLiveMarket) return <LiveTradePage />;
   if (!coin) return <div className="not-found"><h1>지원하지 않는 종목입니다.</h1><Link to="/markets">마켓으로 돌아가기</Link></div>;
   return <>
     <PageHeading title={`${coin.name} 거래`} subtitle={`${coin.symbol}/KRW · 현물 모의투자`}
