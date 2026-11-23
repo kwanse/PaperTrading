@@ -10,7 +10,8 @@
 ```text
 PaperTrading/
   papertrading-web/       React + TypeScript + Vite 클라이언트
-  papertrading-server/    Kotlin + Spring Boot 서버 개발 위치
+  papertrading-server/    Kotlin + Spring Boot 시세 수집·조회 서버
+  compose.yml            로컬 PostgreSQL
   AGENTS.md              개발, 브랜치, 커밋 규칙
   README.md              프로젝트 공통 안내
 ```
@@ -22,9 +23,26 @@ Git은 저장소 루트에서 관리합니다. 클라이언트와 서버 폴더 
 ## 현재 개발 상태
 
 - 클라이언트: 마켓 개요, Trading Data, 종목 상세와 차트, 모의 주문, 내 자산 화면을 구현했습니다.
-- 서버: 아직 초기화하지 않았습니다. 서버 프로젝트를 만들 때 `papertrading-server/`에 배치합니다.
-- 실시간 시세 전달: WebSocket을 사용하기로 결정했습니다. 현재 클라이언트는 고정된 Mock 데이터를 사용합니다.
-- API, 인증, 시세 구독 메시지 규격은 서버 연동 단계에서 정합니다.
+- 서버: 바이낸스·업비트 WebSocket 수신, RocksDB 저널, PostgreSQL 멱등 배치와 과거 복구를 구현했습니다.
+- 실시간 화면: 현재가, 호가, 최근 시장 체결, 캔들, 마켓 개요와 Trading Data를 서버에 연결합니다.
+- 캔들: 1s 원본에서 15m·1H·4H·1D·1W를 계산합니다. USDT는 최대 5년, KRW는 최근 30일입니다.
+- 원화 환산: 업비트 KRW-USDT 가격을 사용합니다. 조회 기간 내 실제 수집·복구된 구간부터 표시됩니다.
+- 내 자산과 기존 모의 계정은 예시 상태입니다. 실시간 시세에 대한 주문·정산은 후속 개발 범위입니다.
+
+## 서버 실행
+
+JDK 21과 Docker가 필요합니다. 기본 수집 종목은 BTCUSDT·ETHUSDT·SOLUSDT입니다.
+
+```sh
+docker compose up -d postgres
+cd papertrading-server
+./gradlew bootRun
+```
+
+서버는 http://127.0.0.1:8080 에서 실행됩니다. 최초 실행 시 실시간 수신과 과거 복구가 함께 시작됩니다.
+5년치 초봉은 종목당 약 1.58억 행이므로 충분한 저장 공간을 준비하고 수집 종목을 조절하세요.
+RocksDB의 `papertrading-server/var/`와 PostgreSQL 볼륨은 재시작 후에도 보존해야 합니다.
+설정, 복구 방식, 메시지 규격은 [서버 README](papertrading-server/README.md)에 정리했습니다.
 
 ## 클라이언트 실행
 
@@ -37,6 +55,8 @@ npm run dev
 ```
 
 기본 주소는 http://127.0.0.1:5173 입니다.
+개발 서버가 `/api`와 `/ws` 요청을 Kotlin 서버로 전달합니다.
+서버 없이 기존 예시 화면을 보려면 `papertrading-web/.env.local`에 `VITE_MARKET_MODE=mock`을 설정합니다.
 
 저장소 루트에서 빌드와 테스트를 실행할 수도 있습니다.
 
