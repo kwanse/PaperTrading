@@ -3378,6 +3378,31 @@ svg {
 .recent-trades-scroll { max-height: 280px; overflow-y: auto; scrollbar-width: thin; }
 .recent-trades .panel-title, .recent-trades .book-head { padding: 14px 16px; }
 .recent-trades .book-row { padding: 5px 16px; }
+.recent-trades .trade-price {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.recent-trades .trade-price.buy {
+  color: var(--positive);
+}
+
+.recent-trades .trade-price.sell {
+  color: var(--negative);
+}
+
+.recent-trades .trade-side {
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
 .live-account-note { padding: 24px; margin-top: 20px; }
 .live-account-note h2 { font-size: 15px; margin: 0; }
 .live-account-note p { font-size: 13px; color: #99a6b8; }

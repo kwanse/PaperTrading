@@ -35,7 +35,10 @@ export function RecentTrades({ trades, currency, symbol }: { trades: Trade[]; cu
     <div className="book-head"><span>가격 ({currency})</span><span>수량 ({symbol})</span><span>시간</span></div>
     <div className="recent-trades-scroll">
       {trades.map((trade) => <div className="book-row" key={trade.id}>
-        <span className={trade.side === 'BUY' ? 'positive' : 'negative'}>{formatPrice(trade.price, currency)}</span>
+        <span className={`trade-price ${trade.side === 'BUY' ? 'buy' : 'sell'}`}>
+          <span className="trade-side">{trade.side === 'BUY' ? '매수' : '매도'}</span>
+          {formatPrice(trade.price, currency)}
+        </span>
         <span>{formatQuantity(trade.quantity)}</span>
         <time dateTime={new Date(trade.time).toISOString()}>
           {new Date(trade.time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul' })}
