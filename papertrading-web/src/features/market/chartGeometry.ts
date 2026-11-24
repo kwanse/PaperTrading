@@ -152,24 +152,23 @@ export function getChartCursor(point: ChartPoint, options: { range: PriceRange; 
   return { time, x: getCandleX(time, scale), y: point.y, price };
 }
 
-const candleDateFormatter = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+const chartTimeZone = 'Asia/Seoul';
+const chartDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: chartTimeZone, year: 'numeric', month: '2-digit', day: '2-digit',
 });
-const axisTimeFormatter = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
-const axisDateFormatter = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Seoul', year: '2-digit', month: '2-digit', day: '2-digit',
-});
+const clockOptions = {
+  timeZone: chartTimeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+} as const;
+const hourMinute = new Intl.DateTimeFormat('sv-SE', clockOptions);
+const hourMinuteSecond = new Intl.DateTimeFormat('sv-SE', { ...clockOptions, second: '2-digit' });
 
 export function formatCandleTime(time: number) {
-  return `${candleDateFormatter.format(time)} KST`;
+  return `${chartDate.format(time)} ${hourMinuteSecond.format(time)} KST`;
 }
 
-export function formatAxisTime(time: number, interval: ChartInterval) {
-  if (interval === '1s') return new Date(time).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul' });
-  const formatter = interval === '1D' || interval === '1W' ? axisDateFormatter : axisTimeFormatter;
-  return formatter.format(time);
+export function formatAxisTick(time: number, interval: ChartInterval) {
+  const date = chartDate.format(time);
+  if (interval === '1D' || interval === '1W') return { date, clock: null };
+  const formatter = interval === '1s' ? hourMinuteSecond : hourMinute;
+  return { date, clock: formatter.format(time) };
 }

@@ -3,13 +3,26 @@ import assert from 'node:assert/strict';
 import { chartIntervals, intervalMilliseconds } from './market.ts';
 import type { Candle, ChartInterval } from './market.ts';
 import {
-  chartLayout, chartRegion, createTimeScale, formatCandleTime, getCandleX, getChartCursor, getChartPriceMarker,
+  chartLayout, chartRegion, createTimeScale, formatAxisTick, formatCandleTime, getCandleX, getChartCursor,
+  getChartPriceMarker,
   getPriceRange, getPriceY, getTimeTicks, getViewportBounds, panPriceRange, priceMarkerPosition,
   splitCandleSegments, viewportDefaults, visibleCandles, zoomPriceRange, zoomTimeScale,
 } from './chartGeometry.ts';
 
 // A Monday UTC boundary also exercises weekly alignment in KST.
 const latestTime = Date.parse('2026-11-23T00:00:00Z');
+
+test('all time-axis dates match the crosshair across KST New Year', () => {
+  const midnight = Date.parse('2026-12-31T15:00:00Z');
+  for (const interval of chartIntervals) {
+    assert.equal(formatAxisTick(midnight - 1000, interval).date, '2026-12-31');
+    assert.equal(formatAxisTick(midnight, interval).date, '2027-01-01');
+  }
+  assert.equal(formatCandleTime(midnight), '2027-01-01 00:00:00 KST');
+  assert.equal(formatAxisTick(midnight - 1000, '1s').clock, '23:59:59');
+  assert.deepEqual(formatAxisTick(1795514400000, '1H'), { date: '2026-11-24', clock: '19:00' });
+  assert.equal(formatAxisTick(midnight, '1D').clock, null);
+});
 
 function bar(time: number): Candle {
   return { time, open: 100, high: 110, low: 90, close: 105, volume: 2 };
