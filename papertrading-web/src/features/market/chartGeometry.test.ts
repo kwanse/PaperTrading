@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chartIntervals, intervalMilliseconds } from './market.ts';
 import type { Candle, ChartInterval } from './market.ts';
 import {
-  chartLayout, chartRegion, createTimeScale, formatAxisTick, formatCandleTime, getCandleX, getChartCursor,
+  chartLayout, chartRegion, createTimeScale, formatAxisTicks, formatCandleTime, getCandleX, getChartCursor,
   getChartPriceMarker,
   getPriceRange, getPriceY, getTimeTicks, getViewportBounds, panPriceRange, priceMarkerPosition,
   splitCandleSegments, viewportDefaults, visibleCandles, zoomPriceRange, zoomTimeScale,
@@ -12,16 +12,26 @@ import {
 // A Monday UTC boundary also exercises weekly alignment in KST.
 const latestTime = Date.parse('2026-11-23T00:00:00Z');
 
-test('all time-axis dates match the crosshair across KST New Year', () => {
-  const midnight = Date.parse('2026-12-31T15:00:00Z');
+test('the first tick and each new KST year show the year, even when the viewport moves', () => {
+  const midnight = Date.parse('2025-12-31T15:00:00Z');
+  const times = [midnight - 1000, midnight, midnight + 86400000];
   for (const interval of chartIntervals) {
-    assert.equal(formatAxisTick(midnight - 1000, interval).date, '2026-12-31');
-    assert.equal(formatAxisTick(midnight, interval).date, '2027-01-01');
+    const ticks = formatAxisTicks(times, interval);
+    assert.deepEqual(ticks.map(tick => tick.date), ['’25 12-31', '’26 01-01', '01-02']);
+    assert.equal(formatAxisTicks(times.slice(-1), interval)[0].date, '’26 01-02');
   }
-  assert.equal(formatCandleTime(midnight), '2027-01-01 00:00:00 KST');
-  assert.equal(formatAxisTick(midnight - 1000, '1s').clock, '23:59:59');
-  assert.deepEqual(formatAxisTick(1795514400000, '1H'), { date: '2026-11-24', clock: '19:00' });
-  assert.equal(formatAxisTick(midnight, '1D').clock, null);
+  assert.equal(formatCandleTime(midnight), '2026-01-01 00:00:00 KST');
+  assert.equal(formatAxisTicks(times, '1D')[0].clock, null);
+});
+
+test('later intraday ticks on the same KST day show only the time', () => {
+  const first = Date.parse('2026-11-24T00:00:00+09:00');
+  const next = first + 1000;
+  assert.deepEqual(formatAxisTicks([first, next], '1s'), [
+    { time: first, date: '’26 11-24', clock: '00:00:00' },
+    { time: next, date: null, clock: '00:00:01' },
+  ]);
+  assert.equal(formatAxisTicks([first], '1H')[0].clock, '00:00');
 });
 
 function bar(time: number): Candle {

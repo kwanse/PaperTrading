@@ -166,9 +166,21 @@ export function formatCandleTime(time: number) {
   return `${chartDate.format(time)} ${hourMinuteSecond.format(time)} KST`;
 }
 
-export function formatAxisTick(time: number, interval: ChartInterval) {
-  const date = chartDate.format(time);
-  if (interval === '1D' || interval === '1W') return { date, clock: null };
-  const formatter = interval === '1s' ? hourMinuteSecond : hourMinute;
-  return { date, clock: formatter.format(time) };
+function axisDateLabel(date: string, previousDate?: string) {
+  if (date === previousDate) return null;
+  const [year, month, day] = date.split('-');
+  const monthDay = `${month}-${day}`;
+  if (previousDate?.startsWith(year + '-')) return monthDay;
+  return `’${year.slice(-2)} ${monthDay}`;
+}
+
+export function formatAxisTicks(times: number[], interval: ChartInterval) {
+  const intraday = interval !== '1D' && interval !== '1W';
+  const clock = interval === '1s' ? hourMinuteSecond : hourMinute;
+  const dates = times.map(time => chartDate.format(time));
+  return times.map((time, index) => ({
+    time,
+    date: axisDateLabel(dates[index], dates[index - 1]),
+    clock: intraday ? clock.format(time) : null,
+  }));
 }

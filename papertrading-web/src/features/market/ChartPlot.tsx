@@ -3,7 +3,7 @@ import type { SVGAttributes } from 'react';
 import type { Candle, ChartInterval } from './market';
 import type { Currency } from './liveProtocol';
 import {
-  chartLayout, formatAxisTick, getCandleX, getPriceY, getTimeTicks, priceMarkerPosition, splitCandleSegments,
+  chartLayout, formatAxisTicks, getCandleX, getPriceY, getTimeTicks, priceMarkerPosition, splitCandleSegments,
 } from './chartGeometry';
 import type { ChartCursor, ChartPriceMarker, ChartRegion, PriceRange, TimeScale } from './chartGeometry';
 import { ChartCrosshair } from './ChartCrosshair';
@@ -91,14 +91,13 @@ function ChartAxes({ scale, range, interval, currency, showPrices }: {
         </text>}
       </g>;
     })}
-    {getTimeTicks(scale).map((time, index) => {
+    {formatAxisTicks(getTimeTicks(scale), interval).map(({ time, date, clock }, index) => {
       const x = getCandleX(time, scale);
-      const { date, clock } = formatAxisTick(time, interval);
       return <g key={time}>
         <line className="chart-grid" x1={x} x2={x} y1={plotTop} y2={volumeBottom} />
-        <text className="axis-label" x={x} y={clock ? timeAxisY - 5 : timeAxisY}
-          textAnchor={index === 0 ? 'start' : 'middle'}>
-          {date}{clock && <tspan x={x} dy="12">{clock}</tspan>}
+        <text className="axis-label" textAnchor={index === 0 ? 'start' : 'middle'}>
+          {date && <tspan x={x} y={clock ? timeAxisY - 5 : timeAxisY}>{date}</tspan>}
+          {clock && <tspan x={x} y={timeAxisY + 7}>{clock}</tspan>}
         </text>
       </g>;
     })}
