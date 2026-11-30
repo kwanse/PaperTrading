@@ -8,7 +8,7 @@ const navigation = [
   { to: '/portfolio', label: '내 자산' },
 ];
 
-export function Header({ cash }: { cash: number }) {
+export function Header({ cash, nickname }: { cash: number; nickname?: string }) {
   return <header className="app-header">
     <NavLink to="/markets" className="brand" aria-label="Paper Trading 홈">
       <svg className="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
@@ -24,7 +24,9 @@ export function Header({ cash }: { cash: number }) {
       <span className="demo-pill"><FlaskConical size={13} /> 모의투자</span>
       <NavLink to="/portfolio" className="wallet-link"><Wallet size={16} />
         <span>{formatMoney(cash)} <small>KRW</small></span></NavLink>
-      <span className="avatar" aria-label="데모 계정">P</span>
+      <NavLink to="/member" className="member-link" aria-label={nickname ? `${nickname} 내 계정` : '로그인'}>
+        {nickname ?? '로그인'}
+      </NavLink>
     </div>
   </header>;
 }
