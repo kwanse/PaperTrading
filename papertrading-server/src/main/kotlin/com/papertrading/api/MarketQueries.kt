@@ -3,9 +3,12 @@ package com.papertrading.api
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
+import com.papertrading.storage.CandleDayPublished
+import com.papertrading.storage.CandleHistory
 import com.papertrading.storage.CandleStore
 import com.papertrading.storage.Journals
 import com.papertrading.storage.StorageJobs
+import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.time.Clock
@@ -38,6 +41,7 @@ data class CandlePage(val candles: List<Bar>, val before: Long?, val cutoff: Lon
 class MarketQueries(
     private val properties: MarketProperties,
     private val store: CandleStore,
+    private val history: CandleHistory,
     private val live: LiveMarket,
     private val journals: Journals,
     private val storage: StorageJobs,
@@ -45,6 +49,9 @@ class MarketQueries(
 ) {
     private val recent = Caffeine.newBuilder().maximumSize(512)
         .expireAfterWrite(Duration.ofMillis(750)).build<CandleKey, List<Bar>>()
+
+    @EventListener(CandleDayPublished::class)
+    fun invalidateRecentCandles() = recent.invalidateAll()
 
     fun validate(key: CandleKey) {
         require(key.symbol in properties.symbols) { "수집하지 않는 종목입니다: ${key.symbol}" }
@@ -54,7 +61,7 @@ class MarketQueries(
         validate(query.key)
         require(query.limit in 1..300 && query.before > 0)
         val before = minOf(query.before, clock.millis() + 1)
-        val bars = store.page(query.copy(before = before))
+        val bars = history.page(query.copy(before = before))
         val cutoff = historyCutoff(query.key.currency, clock.instant())
         val cursor = bars.firstOrNull()?.time?.takeIf { bars.size == query.limit && it > cutoff }
         return CandlePage(bars, cursor, cutoff)
@@ -83,7 +90,7 @@ class MarketQueries(
     }
 
     private fun loadRecent(key: CandleKey): List<Bar> {
-        val bars = store.page(CandleQuery(key, clock.millis() + 1)).associateBy { it.time }.toMutableMap()
+        val bars = history.page(CandleQuery(key, clock.millis() + 1)).associateBy { it.time }.toMutableMap()
         if (key.interval == Interval.SECOND) mergePending(key, bars)
         else current(key)?.let { bars[it.time] = it }
         val cutoff = historyCutoff(key.currency, clock.instant())

@@ -29,6 +29,7 @@ market:
   symbols: ${MARKET_SYMBOLS:BTCUSDT,ETHUSDT,SOLUSDT}
   enabled: ${MARKET_ENABLED:true}
   journal-path: ${MARKET_JOURNAL_PATH:./var/journal}
+  daily-archive: ${MARKET_DAILY_ARCHIVE:true}
   archive-path: ${MARKET_ARCHIVE_PATH:./var/archives}
   max-pending-records: 100000
   min-free-disk-bytes: 2147483648

@@ -6,6 +6,7 @@ import com.papertrading.storage.CandleStore
 import com.papertrading.storage.Journals
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import java.net.URI
 import java.net.http.HttpClient
@@ -19,6 +20,9 @@ import java.util.HexFormat
 import java.util.zip.ZipInputStream
 
 @Component
+@ConditionalOnProperty(
+    name = ["market.daily-archive"], havingValue = "false",
+)
 class ArchiveRecovery(
     private val properties: MarketProperties,
     private val client: HttpClient,

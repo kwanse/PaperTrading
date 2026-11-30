@@ -24,6 +24,7 @@ data class MarketProperties(
     val symbols: List<String> = listOf("BTCUSDT"),
     val enabled: Boolean = true,
     val journalPath: String = "./var/journal",
+    val dailyArchive: Boolean = true,
     val archivePath: String = "./var/archives",
     val maxPendingRecords: Long = 100_000,
     val minFreeDiskBytes: Long = 2L * 1024 * 1024 * 1024,

@@ -84,6 +84,8 @@ class DurableJournal(
         acknowledged = sequence
     }
 
+    @Synchronized fun lastSequence(): Long = next - 1
+    @Synchronized fun acknowledgedThrough(sequence: Long): Boolean = acknowledged >= sequence
     @Synchronized fun pending(): Long = next - acknowledged - 1
     fun freeBytes(): Long = Files.getFileStore(directory).usableSpace
     private fun key(sequence: Long) = bytes("q%020d".format(sequence))

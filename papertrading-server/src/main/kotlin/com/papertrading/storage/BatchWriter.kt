@@ -1,6 +1,7 @@
 package com.papertrading.storage
 
 import com.papertrading.market.*
+import com.papertrading.MarketProperties
 import org.postgresql.PGConnection
 import org.springframework.jdbc.datasource.DataSourceUtils
 import org.springframework.stereotype.Component
@@ -9,7 +10,11 @@ import java.time.Clock
 import java.util.UUID
 
 @Component
-class BatchWriter(private val store: CandleStore, private val clock: Clock) {
+class BatchWriter(
+    private val store: CandleStore,
+    private val clock: Clock,
+    private val properties: MarketProperties = MarketProperties(),
+) {
     fun flush(journal: DurableJournal): Int {
         val entries = journal.read(5000)
         if (entries.isEmpty()) return 0
@@ -41,6 +46,8 @@ class BatchWriter(private val store: CandleStore, private val clock: Clock) {
 
     private fun writeCandles(records: List<JournalRecord>) {
         if (records.isEmpty()) return
+        val cutoff = if (properties.dailyArchive) store.archiveBoundary(lock = true).localFrom
+            else historyCutoff(QuoteCurrency.USDT, clock.instant())
         store.jdbc.execute(
             """CREATE TEMP TABLE candle_stage
                 (symbol text,open_time bigint,open numeric,high numeric,low numeric,close numeric,
@@ -67,17 +74,29 @@ class BatchWriter(private val store: CandleStore, private val clock: Clock) {
                 volume=EXCLUDED.volume,quote_volume=EXCLUDED.quote_volume,
                 source_rank=EXCLUDED.source_rank,revision=EXCLUDED.revision
                 WHERE (EXCLUDED.source_rank,EXCLUDED.revision)>(candle.source_rank,candle.revision)""",
-            historyCutoff(QuoteCurrency.USDT, clock.instant()),
+            cutoff,
         )
         store.jdbc.update(
             """INSERT INTO dirty_bucket SELECT DISTINCT symbol,'USDT','15m',open_time/900000*900000
                 FROM candle_stage WHERE open_time>=? ON CONFLICT DO NOTHING""",
-            historyCutoff(QuoteCurrency.USDT, clock.instant()),
+            cutoff,
         )
         store.jdbc.update(
             """INSERT INTO dirty_bucket SELECT DISTINCT symbol,'KRW','1s',open_time/900000*900000
                 FROM candle_stage WHERE open_time>=? ON CONFLICT DO NOTHING""",
-            historyCutoff(QuoteCurrency.KRW, clock.instant()),
+            maxOf(cutoff, historyCutoff(QuoteCurrency.KRW, clock.instant())),
+        )
+        if (properties.dailyArchive) registerObjects(cutoff)
+    }
+
+    private fun registerObjects(cutoff: Long) {
+        store.jdbc.update(
+            """INSERT INTO candle_archive_object (day_start,symbol)
+                SELECT DISTINCT open_time / 86400000 * 86400000, symbol
+                FROM candle_stage WHERE open_time>=?
+                ORDER BY 1,2
+                ON CONFLICT (day_start,symbol) DO UPDATE SET revision=candle_archive_object.revision+1
+                WHERE EXCLUDED.day_start < ?""", cutoff, Interval.DAY.start(clock.millis()),
         )
     }
 

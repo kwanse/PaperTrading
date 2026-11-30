@@ -23,6 +23,7 @@ class CandleStore(
     private val properties: MarketProperties,
     private val clock: Clock,
 ) {
+    private val partitions = CandlePartitions(jdbc, transactions)
     private lateinit var ownership: Connection
 
     @PostConstruct fun initialize() {
@@ -34,27 +35,57 @@ class CandleStore(
             }
         }
         check(owned) { "시장 데이터 서버는 DB당 하나만 실행할 수 있습니다" }
+        if (properties.dailyArchive) initializeArchive()
         ensurePartitions()
     }
 
-    fun ensurePartitions() {
-        val current = YearMonth.now(clock)
-        var month = current.minusMonths(60)
-        while (month <= current.plusMonths(1)) {
-            val name = "candle_${month.year}_${month.monthValue}"
-            val start = month.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            val end = month.plusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            jdbc.execute("CREATE TABLE IF NOT EXISTS $name PARTITION OF candle FOR VALUES FROM ($start) TO ($end)")
-            month = month.plusMonths(1)
+    private fun initializeArchive() = transactions.executeWithoutResult {
+        val today = Interval.DAY.start(clock.millis())
+        val yesterday = today - DAY_MILLIS
+        val created = jdbc.update(
+            """INSERT INTO candle_archive_state (first_day, local_from, cleanup_from)
+                SELECT first_day, first_day, first_day FROM (
+                    SELECT CASE WHEN EXISTS (
+                        SELECT 1 FROM candle WHERE interval='1s' AND currency='USDT'
+                        AND open_time>=? AND open_time<?
+                    ) THEN ?::bigint ELSE ?::bigint END AS first_day
+                ) initial WHERE NOT EXISTS (SELECT 1 FROM candle_archive_state)
+                ON CONFLICT DO NOTHING""", yesterday, today, yesterday, today,
+        )
+        if (created == 1) {
+            jdbc.update(
+                """INSERT INTO candle_archive_object (day_start,symbol)
+                    SELECT DISTINCT open_time / 86400000 * 86400000,symbol FROM candle
+                    WHERE open_time>=(SELECT first_day FROM candle_archive_state)
+                    AND currency='USDT' AND interval='1s' ON CONFLICT DO NOTHING""",
+            )
         }
     }
+
+    fun archiveBoundary(lock: Boolean = false): ArchiveBoundary {
+        val suffix = if (lock) " FOR SHARE" else ""
+        return jdbc.queryForObject("SELECT first_day,local_from FROM candle_archive_state" + suffix,
+            { row, _ -> ArchiveBoundary(row.getLong(1), row.getLong(2)) })!!
+    }
+
+    fun ensurePartitions() {
+        if (properties.dailyArchive) {
+            partitions.ensureLocal(Interval.DAY.start(clock.millis()), archiveBoundary().localFrom)
+        } else {
+            partitions.ensureHistorical(YearMonth.now(clock))
+        }
+    }
+
+    fun pruneArchivedCandles(boundary: ArchiveBoundary) = partitions.pruneArchivedCandles(boundary)
 
     fun assertOwnership() {
         check(!ownership.isClosed && ownership.isValid(2)) { "시장 데이터 쓰기 소유권 연결이 끊겼습니다" }
     }
 
-    fun page(query: CandleQuery): List<Bar> {
-        val cutoff = historyCutoff(query.key.currency, clock.instant())
+    fun page(
+        query: CandleQuery,
+        cutoff: Long = historyCutoff(query.key.currency, clock.instant()),
+    ): List<Bar> {
         return jdbc.query(
             """SELECT * FROM candle WHERE symbol=? AND currency=? AND interval=?
                 AND open_time>=? AND open_time<? ORDER BY open_time DESC LIMIT ?""",
@@ -94,7 +125,8 @@ class CandleStore(
     }
 
     fun enqueueConversion(start: Long, end: Long) {
-        val cutoff = historyCutoff(QuoteCurrency.KRW, clock.instant())
+        val retention = historyCutoff(QuoteCurrency.KRW, clock.instant())
+        val cutoff = if (properties.dailyArchive) maxOf(retention, archiveBoundary(lock = true).localFrom) else retention
         properties.symbols.forEach { symbol ->
             jdbc.update(
                 """INSERT INTO dirty_bucket
@@ -106,7 +138,8 @@ class CandleStore(
     }
 
     fun trimExpired() {
-        val cutoff = historyCutoff(QuoteCurrency.KRW, clock.instant())
+        val oldestLocal = if (properties.dailyArchive) archiveBoundary().localFrom else Long.MAX_VALUE
+        val cutoff = minOf(historyCutoff(QuoteCurrency.KRW, clock.instant()), oldestLocal)
         jdbc.update(
             """DELETE FROM candle WHERE (symbol,currency,interval,open_time) IN
                 (SELECT symbol,currency,interval,open_time FROM candle
@@ -115,8 +148,8 @@ class CandleStore(
         jdbc.update("DELETE FROM fx_rate WHERE open_time < (SELECT max(open_time) FROM fx_rate WHERE open_time<?)",
             cutoff - 1000)
         jdbc.update("DELETE FROM fx_coverage WHERE end_time<?", cutoff - 1000)
-        val oldest = YearMonth.from(Instant.ofEpochMilli(historyCutoff(QuoteCurrency.USDT, clock.instant()))
-            .atZone(ZoneOffset.UTC))
+        val expiredBefore = minOf(historyCutoff(QuoteCurrency.USDT, clock.instant()), oldestLocal)
+        val oldest = YearMonth.from(Instant.ofEpochMilli(expiredBefore).atZone(ZoneOffset.UTC))
         val partitions = jdbc.queryForList(
             "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'candle_%'", String::class.java,
         )

@@ -30,7 +30,8 @@ class RecoveryJobs(
         val end = clock.millis() / 1000 * 1000 - 2000
         val key = "recent:$symbol"
         val start = maxOf(store.cursor(key) ?: (end - 300_000),
-            historyCutoff(QuoteCurrency.USDT, clock.instant()) / 1000 * 1000)
+            if (properties.dailyArchive) Interval.DAY.start(clock.millis())
+            else historyCutoff(QuoteCurrency.USDT, clock.instant()) / 1000 * 1000)
         if (start >= end) return@guarded
         val pageEnd = minOf(end, start + 1_000_000)
         val bars = rest.candles(symbol, start until pageEnd)
@@ -43,7 +44,8 @@ class RecoveryJobs(
         val end = clock.millis() / 1000 * 1000 - 3000
         val key = "fx:recent"
         val start = maxOf(store.cursor(key) ?: (end - 180_000),
-            historyCutoff(QuoteCurrency.KRW, clock.instant()) / 1000 * 1000 - 1000)
+            if (properties.dailyArchive) Interval.DAY.start(clock.millis()) - 1000
+            else historyCutoff(QuoteCurrency.KRW, clock.instant()) / 1000 * 1000 - 1000)
         if (start >= end) return@guarded
         val pageEnd = minOf(end, start + 180_000)
         val rows = rest.rates(pageEnd)
@@ -68,9 +70,11 @@ class RecoveryJobs(
     }
 
     @Scheduled(fixedDelay = 1000, initialDelay = 5000) fun historicalRates() = guarded {
-        val key = "fx:history"
+        val today = Interval.DAY.start(clock.millis())
+        val key = if (properties.dailyArchive) "fx:day:$today" else "fx:history"
         val before = store.cursor(key) ?: (clock.millis() / 1000 * 1000 - 3000)
-        val cutoff = historyCutoff(QuoteCurrency.KRW, clock.instant()) - 1000
+        val cutoff = if (properties.dailyArchive) today - 1000
+            else historyCutoff(QuoteCurrency.KRW, clock.instant()) - 1000
         if (before < cutoff) return@guarded
         val rows = rest.rates(before)
         check(rows.isNotEmpty()) { "업비트 과거 테더 가격을 아직 가져오지 못했습니다" }

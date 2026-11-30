@@ -11,10 +11,30 @@ class StorageJobs(
     private val writer: BatchWriter,
     private val materializer: Materializer,
     private val store: CandleStore,
+    private val archive: DailyCandleArchive,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val errors = ConcurrentHashMap<String, String>()
     val error: String? get() = errors.values.firstOrNull()
+
+    @Volatile private var archiveNeedsRetry = true
+
+    @Scheduled(cron = "0 0 0 * * *", zone = "UTC")
+    @Synchronized fun archiveClosedDays() = guarded("dailyArchive") {
+        archiveNeedsRetry = true
+        val cleaned = archive.run {
+            val targets = listOf(journals.live, journals.history).associateWith { it.lastSequence() }
+            for ((journal, tail) in targets) {
+                while (!journal.acknowledgedThrough(tail)) writer.flush(journal)
+            }
+        }
+        archiveNeedsRetry = !cleaned
+    }
+
+    @Scheduled(fixedDelay = 60000, initialDelay = 5000)
+    fun recoverDailyArchive() {
+        if (archiveNeedsRetry) archiveClosedDays()
+    }
 
     @Scheduled(fixedDelay = 250) fun flushLive() = guarded("live") {
         writer.flush(journals.live)
