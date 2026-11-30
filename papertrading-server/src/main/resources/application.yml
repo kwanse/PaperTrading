@@ -3,13 +3,6 @@ server:
 spring:
   application:
     name: papertrading-server
-  datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/papertrading}
-    username: ${DATABASE_USER:papertrading}
-    password: ${DATABASE_PASSWORD:papertrading}
-    hikari:
-      maximum-pool-size: 12
-      connection-timeout: 3000
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -28,6 +21,10 @@ management:
 market:
   symbols: ${MARKET_SYMBOLS:BTCUSDT,ETHUSDT,SOLUSDT}
   enabled: ${MARKET_ENABLED:true}
+  previous-candle-url: ${MARKET_PREVIOUS_CANDLE_URL:}
+  previous-candle-user: ${MARKET_PREVIOUS_CANDLE_USER:papertrading}
+  previous-candle-password: ${MARKET_PREVIOUS_CANDLE_PASSWORD:}
+  candle-path: ${MARKET_CANDLE_PATH:./var/candles}
   journal-path: ${MARKET_JOURNAL_PATH:./var/journal}
   daily-archive: ${MARKET_DAILY_ARCHIVE:true}
   archive-path: ${MARKET_ARCHIVE_PATH:./var/archives}

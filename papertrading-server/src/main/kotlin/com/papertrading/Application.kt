@@ -23,6 +23,10 @@ class Application {
 data class MarketProperties(
     val symbols: List<String> = listOf("BTCUSDT"),
     val enabled: Boolean = true,
+    val previousCandleUrl: String = "",
+    val previousCandleUser: String = "",
+    val previousCandlePassword: String = "",
+    val candlePath: String = "./var/candles",
     val journalPath: String = "./var/journal",
     val dailyArchive: Boolean = true,
     val archivePath: String = "./var/archives",

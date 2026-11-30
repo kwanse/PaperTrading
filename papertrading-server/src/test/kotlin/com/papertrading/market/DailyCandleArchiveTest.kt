@@ -4,79 +4,27 @@ import com.papertrading.MarketProperties
 import com.papertrading.storage.*
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
-import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Test
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.jdbc.datasource.DataSourceTransactionManager
-import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
-import org.testcontainers.containers.PostgreSQLContainer
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
-@Testcontainers
 class DailyCandleArchiveTest {
-    companion object {
-        @Container @JvmStatic val postgres = PostgreSQLContainer<Nothing>("postgres:17-alpine")
-    }
-
-    @Test fun `first start discovers yesterday in an existing monthly partition and preserves older history`() {
-        val day = Instant.parse("2026-11-22T00:00:00Z").toEpochMilli()
-        val clock = Clock.fixed(Instant.ofEpochMilli(day + DAY_MILLIS), ZoneOffset.UTC)
-        val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        JdbcTemplate(source).execute("CREATE SCHEMA legacy")
-        source.setConnectionProperties(java.util.Properties().apply { setProperty("currentSchema", "legacy") })
-        Flyway.configure().dataSource(source).schemas("legacy").load().migrate()
-        val jdbc = JdbcTemplate(source)
-        val start = Instant.parse("2026-11-01T00:00:00Z").toEpochMilli()
-        val end = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()
-        jdbc.execute("CREATE TABLE candle_2026_11 PARTITION OF candle FOR VALUES FROM ($start) TO ($end)")
-        val store = CandleStore(jdbc, TransactionTemplate(DataSourceTransactionManager(source)),
-            clock = clock, properties = MarketProperties())
-        val key = CandleKey("BTCUSDT", QuoteCurrency.USDT, Interval.SECOND)
-        val price = 75.toBigDecimal()
-        val bar = Bar(day, price, price, price, price, price, price)
-        store.writeBar(key, bar)
-        store.writeBar(key, bar.copy(time = day - 1000))
-        store.initialize()
-        try {
-            val mock = MockCandleObjectStorage()
-            val history = CandleHistory(store, mock, MarketProperties(), clock)
-            val query = CandleQuery(key, day + 1, 2)
-            assertThat(history.page(query).map { it.close.toInt() }).containsExactly(75, 75)
-            var verified = 0
-            val transport = object : CandleObjectStorage by mock {
-                override fun put(key: CandleObjectKey, bytes: ByteArray): String {
-                    DailyCandleCodec.decode(key.day, bytes) { verified++ }
-                    return mock.put(key, bytes)
-                }
-            }
-            DailyCandleArchive(store, transport, MarketProperties(), clock) {}.run {}
-            assertThat(verified).isEqualTo(1)
-            assertThat(history.page(query).map { it.close.toInt() }).containsExactly(75, 1)
-        } finally {
-            store.close()
-        }
-    }
+    @org.junit.jupiter.api.io.TempDir lateinit var directory: java.nio.file.Path
 
     @Test fun `verified day switches as a unit and interrupted uploads resume across midnight`() {
         val day = Instant.parse("2026-11-22T00:00:00Z").toEpochMilli()
         val midnight = day + DAY_MILLIS
         val oldClock = Clock.fixed(Instant.ofEpochMilli(midnight - 1000), ZoneOffset.UTC)
         val newClock = Clock.offset(oldClock, java.time.Duration.ofSeconds(3))
-        val props = MarketProperties()
-        val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        Flyway.configure().dataSource(source).load().migrate()
-        val store = CandleStore(JdbcTemplate(source), TransactionTemplate(DataSourceTransactionManager(source)),
-            clock = oldClock, properties = props)
-        store.initialize()
+        val props = MarketProperties(candlePath = directory.resolve("candles").toString())
+        val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        var store = CandleStore(props, mapper, oldClock)
         try {
             val mock = MockCandleObjectStorage()
-            val history = CandleHistory(store, mock, props, newClock)
+            var history = CandleHistory(store, mock, props, newClock)
             val past = CandleQuery(CandleKey("BTCUSDT", QuoteCurrency.USDT, Interval.SECOND), midnight, 1)
             val today = past.copy(before = midnight + 1000, limit = 2)
             val writer = BatchWriter(store, newClock)
@@ -103,6 +51,10 @@ class DailyCandleArchiveTest {
             }
             val archive = DailyCandleArchive(store, transport, props, newClock) {}
             assertThatThrownBy { archive.run {} }.hasMessageContaining("체크섬")
+            assertThat(history.page(past).single().close).isEqualByComparingTo("90")
+            store.close()
+            store = CandleStore(props, mapper, newClock)
+            history = CandleHistory(store, mock, props, newClock)
             assertThat(history.page(past).single().close).isEqualByComparingTo("90")
             interrupt = false
             val resumed = DailyCandleArchive(store, transport, props, newClock) {}

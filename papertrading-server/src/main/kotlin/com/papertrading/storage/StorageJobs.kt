@@ -45,18 +45,11 @@ class StorageJobs(
     }
 
     @Scheduled(fixedDelay = 100) fun aggregate() = guarded("aggregation") {
-        store.assertOwnership()
         repeat(30) { if (!materializer.next()) return@guarded }
     }
 
     @Scheduled(fixedDelay = 60000, initialDelay = 60000) fun maintain() = guarded("retention") {
-        store.assertOwnership()
         store.trimExpired()
-    }
-
-    @Scheduled(fixedDelay = 86400000, initialDelay = 3600000) fun partitions() = guarded("partitions") {
-        store.assertOwnership()
-        store.ensurePartitions()
     }
 
     private fun guarded(name: String, action: () -> Unit) {

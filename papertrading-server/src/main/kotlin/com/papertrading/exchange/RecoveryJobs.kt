@@ -90,7 +90,6 @@ class RecoveryJobs(
     private fun guarded(action: () -> Unit) {
         if (!properties.enabled || journals.history.pending() > properties.maxPendingRecords / 2) return
         try {
-            store.assertOwnership()
             action()
             error = null
         } catch (failure: Exception) {

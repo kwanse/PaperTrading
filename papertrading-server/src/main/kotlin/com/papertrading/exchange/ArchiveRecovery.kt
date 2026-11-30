@@ -39,7 +39,6 @@ class ArchiveRecovery(
     @Scheduled(fixedDelay = 5000, initialDelay = 10000) fun recover() {
         if (!properties.enabled || journals.history.pending() > properties.maxPendingRecords / 2) return
         try {
-            store.assertOwnership()
             val symbol = properties.symbols[Math.floorMod(symbolIndex++, properties.symbols.size)]
             val earliest = earliest(symbol) ?: return
             recoverDailyTail(symbol, earliest)
@@ -168,7 +167,6 @@ class ArchiveRecovery(
     private fun drain(records: MutableList<JournalRecord>) {
         if (records.isEmpty()) return
         while (journals.history.pending() > properties.maxPendingRecords / 2) Thread.sleep(250)
-        store.assertOwnership()
         journals.history.append(records)
         records.clear()
     }
