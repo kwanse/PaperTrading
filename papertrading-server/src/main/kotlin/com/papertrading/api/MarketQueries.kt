@@ -1,6 +1,5 @@
 package com.papertrading.api
 
-import com.github.benmanes.caffeine.cache.Caffeine
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
 import com.papertrading.storage.CandleDayPublished
@@ -12,7 +11,6 @@ import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.time.Clock
-import java.time.Duration
 
 data class MarketStatus(
     val binance: Boolean,
@@ -40,18 +38,17 @@ data class CandlePage(val candles: List<Bar>, val before: Long?, val cutoff: Lon
 @Service
 class MarketQueries(
     private val properties: MarketProperties,
-    private val store: CandleStore,
+    store: CandleStore,
     private val history: CandleHistory,
     private val live: LiveMarket,
     private val journals: Journals,
     private val storage: StorageJobs,
     private val clock: Clock,
 ) {
-    private val recent = Caffeine.newBuilder().maximumSize(512)
-        .expireAfterWrite(Duration.ofMillis(750)).build<CandleKey, List<Bar>>()
+    private val candles = LiveCandleSeries(store, history, live, clock)
 
     @EventListener(CandleDayPublished::class)
-    fun invalidateRecentCandles() = recent.invalidateAll()
+    fun invalidateRecentCandles() = candles.invalidate()
 
     fun validate(key: CandleKey) {
         require(key.symbol in properties.symbols) { "수집하지 않는 종목입니다: ${key.symbol}" }
@@ -72,11 +69,12 @@ class MarketQueries(
         val state = live.symbol(key.symbol)
         val rate = live.rate()
         val factor = if (key.currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price
-        val bars = recent.get(key) { loadRecent(it) }!!
+        val ticks = state.candleTicks()
+        val bars = candles.recent(key, ticks.seconds, rate)
         return MarketSnapshot(key.symbol, key.currency, key.interval.code, bars,
             state.ticker()?.let { if (factor != null) convert(it, factor) else null },
             state.book()?.let { if (factor != null) convert(it, factor) else null },
-            if (factor == null) emptyList() else state.trades().map { it.copy(price = it.price * factor) },
+            if (factor == null) emptyList() else ticks.trades.map { it.copy(price = it.price * factor) },
             rate, status(), historyCutoff(key.currency, clock.instant()))
     }
 
@@ -87,32 +85,6 @@ class MarketQueries(
             live.symbol(it).ticker()?.let { ticker -> convert(ticker, factor) }
         }
         return MarketsOverview(tickers, rate, status())
-    }
-
-    private fun loadRecent(key: CandleKey): List<Bar> {
-        val bars = history.page(CandleQuery(key, clock.millis() + 1)).associateBy { it.time }.toMutableMap()
-        if (key.interval == Interval.SECOND) mergePending(key, bars)
-        else current(key)?.let { bars[it.time] = it }
-        val cutoff = historyCutoff(key.currency, clock.instant())
-        return bars.values.filter { it.time >= cutoff }.sortedBy { it.time }.takeLast(300)
-    }
-
-    private fun current(key: CandleKey): Bar? {
-        val start = key.interval.start(clock.millis())
-        val end = start + key.interval.seconds * 1000
-        val child = key.copy(interval = key.interval.child())
-        val children = store.between(child, start, end).associateBy { it.time }.toMutableMap()
-        if (child.interval == Interval.SECOND) mergePending(child, children)
-        else current(child)?.let { children[it.time] = it }
-        return aggregate(children.values.filter { it.time in start until end }, key.interval)
-    }
-
-    private fun mergePending(key: CandleKey, bars: MutableMap<Long, Bar>) {
-        live.symbol(key.symbol).bars().forEach { bar ->
-            val converted = if (key.currency == QuoteCurrency.USDT) bar
-                else live.rateBefore(bar.time)?.let { bar.convert(it).copy(complete = false) }
-            if (converted != null) bars.putIfAbsent(bar.time, converted)
-        }
     }
 
     private fun convert(ticker: Ticker, factor: BigDecimal) = ticker.copy(

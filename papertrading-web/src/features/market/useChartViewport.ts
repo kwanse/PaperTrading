@@ -27,7 +27,7 @@ const priceCenterY = chartLayout.plotTop + chartLayout.plotHeight / 2;
 const timeEndX = chartLayout.plotWidth - chartLayout.candleInset;
 
 export function useChartViewport(candles: Candle[], options: {
-  interval: ChartInterval; currentPrice?: number | null;
+  interval: ChartInterval; currentPrice?: number | null; onLoadEarlier?: () => void;
 }) {
   const { interval, currentPrice } = options;
   const [slots, setSlots] = useState<number>(viewportDefaults.slots);
@@ -44,8 +44,13 @@ export function useChartViewport(candles: Candle[], options: {
   const range = manualRange ?? getPriceRange(visible, marker?.price);
   const cursor = pointer && visible.length ? getChartCursor(pointer, { range, scale }) : null;
 
+  function panTo(target: number) {
+    if (target < bounds.minimum && scale.end === bounds.minimum) options.onLoadEarlier?.();
+    setEnd(clampEnd(target));
+  }
+
   function pan(direction: -1 | 1) {
-    setEnd(clampEnd(scale.end + direction * Math.floor(slots / 2) * scale.duration));
+    panTo(scale.end + direction * Math.floor(slots / 2) * scale.duration);
     setPointer(null);
   }
 
@@ -129,7 +134,7 @@ export function useChartViewport(candles: Candle[], options: {
       return;
     }
     if (origin.movedX) {
-      setEnd(clampEnd(origin.scale.end - Math.round(distance.x / origin.scale.spacing) * scale.duration));
+      panTo(origin.scale.end - Math.round(distance.x / origin.scale.spacing) * scale.duration);
     }
     if (origin.movedY) setManualRange(panPriceRange(origin.range, distance.y));
   }
@@ -177,6 +182,7 @@ export function useChartViewport(candles: Candle[], options: {
       ? [...candles].reverse().find((bar) => bar.time < scale.start)
       : candles.find((bar) => bar.time > scale.end);
     if (target) setEnd(clampEnd(target.time + viewportDefaults.rightPadding * scale.duration));
+    else if (direction === -1) options.onLoadEarlier?.();
     setPointer(null);
   }
 
@@ -185,7 +191,7 @@ export function useChartViewport(candles: Candle[], options: {
     followLatest, autoPrice, reset, jumpToData, wheel,
     priceAutomatic: manualRange === null,
     following: end === null,
-    canGoBack: scale.end > bounds.minimum,
+    canGoBack: scale.end > bounds.minimum || !!options.onLoadEarlier,
     canGoForward: scale.end < bounds.maximum,
     interaction: {
       onPointerDown: startDrag, onPointerMove: movePointer, onPointerUp: endDrag,

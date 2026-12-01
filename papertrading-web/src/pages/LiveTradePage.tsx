@@ -56,16 +56,16 @@ function MarketDetail({ coin, currency }: { coin: Coin; currency: Currency }) {
     {currentPrice && <p className="market-footnote">현재가 기준 시각 ·
       {new Date(currentPrice.time).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false })} KST</p>}
     {currency === 'KRW' && <p className="market-footnote">현재가·24h 지표·호가·체결은 현재 테더 가격으로 환산합니다.
-      캔들은 각 초 시작 시점에 유효했던 테더 가격으로 계산합니다.</p>}
+      진행 중인 초봉의 종가는 현재 환율로, 확정된 초봉은 각 초 시작 시점의 환율로 계산합니다.</p>}
     <div className="live-trading-layout"><div>
       <div className="history-toolbar">
         <span>{feed.history ? '과거 캔들' : '실시간 차트'} · {currency === 'KRW' ? '최근 30일' : '최대 5년'}</span>
-        <div><button disabled={feed.loading || !before} onClick={() => before && feed.loadOlder(before)}>
-          {feed.loading ? '불러오는 중…' : '이전 300개'}</button>
-          <button disabled={!feed.history && !feed.loading} onClick={feed.returnToLive}>최신으로</button></div>
+        {feed.loading && <span role="status">과거 캔들을 불러오는 중…</span>}
+        {(feed.history || feed.loading) && <button onClick={feed.returnToLive}>최신으로</button>}
       </div>
       <PriceChart key={`${interval}-${chartPage}`} coin={coin} candles={bars}
         interval={interval} onIntervalChange={setInterval} currency={currency}
+        onLoadEarlier={before && !feed.loading ? () => feed.loadOlder(before) : undefined}
         currentPrice={feed.history ? undefined : currentPrice?.price ?? null} />
       {feed.historyError && <p className="market-footnote negative" role="alert">{feed.historyError}</p>}
       {incomplete && <p className="market-footnote">진행 중이거나 일부 구간을 복구 중인 봉이 포함되어 있습니다.</p>}

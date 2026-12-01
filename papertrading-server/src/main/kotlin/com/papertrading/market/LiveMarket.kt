@@ -14,24 +14,44 @@ data class Ticker(
 )
 data class Rate(val time: Long, val price: BigDecimal, val receivedAt: Long)
 
+data class CandleTicks(val seconds: List<Bar>, val trades: List<Trade>)
+
 class SymbolState {
     private val bars = TreeMap<Long, Bar>()
     private val trades = TreeMap<Long, Trade>()
+    private var forming: TradeCandle? = null
     private var book: Book? = null
     private var ticker: Ticker? = null
 
     @Synchronized fun put(bar: Bar) {
+        if (forming?.time == bar.time) forming = null
+        rememberBar(bar)
+    }
+
+    private fun rememberBar(bar: Bar) {
         bars[bar.time] = bar
         while (bars.size > 1800) bars.pollFirstEntry()
     }
     @Synchronized fun put(trade: Trade) {
+        rememberTrade(trade)
+        val time = Interval.SECOND.start(trade.time)
+        if (time < (bars.lastEntry()?.key ?: 0L) || bars[time]?.complete == true) return
+        val candle = forming?.takeIf { it.time == time } ?: TradeCandle(time).also { forming = it }
+        candle.add(trade)?.let(::rememberBar)
+    }
+
+    @Synchronized fun seedTrade(trade: Trade, now: Long) {
+        if (Interval.SECOND.start(trade.time) == Interval.SECOND.start(now)) put(trade)
+        else rememberTrade(trade)
+    }
+
+    private fun rememberTrade(trade: Trade) {
         trades[trade.id.toLong()] = trade
         while (trades.size > 100) trades.pollFirstEntry()
     }
     @Synchronized fun put(value: Book) { book = value }
     @Synchronized fun put(value: Ticker) { ticker = value }
-    @Synchronized fun bars(): List<Bar> = bars.values.toList()
-    @Synchronized fun trades(): List<Trade> = trades.descendingMap().values.toList()
+    @Synchronized fun candleTicks() = CandleTicks(bars.values.toList(), trades.descendingMap().values.toList())
     @Synchronized fun book(): Book? = book
     @Synchronized fun ticker(): Ticker? = ticker
     @Synchronized fun clearBook() { book = null }

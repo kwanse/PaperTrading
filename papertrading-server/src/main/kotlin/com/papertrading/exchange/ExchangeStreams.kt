@@ -88,9 +88,9 @@ class ExchangeStreams(
         properties.symbols.forEach { symbol ->
             try {
                 rest.trades(symbol).forEach { row ->
-                    market.symbol(symbol).put(Trade(row["id"].asText(), decimal(row, "price"),
+                    market.symbol(symbol).seedTrade(Trade(row["id"].asText(), decimal(row, "price"),
                         decimal(row, "qty"), row["time"].asLong(),
-                        if (row["isBuyerMaker"].asBoolean()) "SELL" else "BUY"))
+                        if (row["isBuyerMaker"].asBoolean()) "SELL" else "BUY"), clock.millis())
                 }
             } catch (failure: Exception) {
                 logger.warn("{} 최근 체결 초기 조회 실패; WebSocket 체결을 계속 수신합니다", symbol, failure)

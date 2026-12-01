@@ -105,7 +105,7 @@ export function useMarketFeed(selection: { symbol: string; currency: Currency; i
   useEffect(() => () => { generation.current += 1; request.current?.abort(); }, []);
 
   const loadOlder = useCallback(async (before: number) => {
-    request.current?.abort();
+    if (request.current && !request.current.signal.aborted) return;
     const controller = new AbortController();
     request.current = controller;
     const current = generation.current;
@@ -121,6 +121,7 @@ export function useMarketFeed(selection: { symbol: string; currency: Currency; i
         setHistoryError(error instanceof Error ? error.message : '과거 캔들 조회 오류');
       }
     } finally {
+      if (request.current === controller) request.current = undefined;
       if (current === generation.current && !controller.signal.aborted) setLoading(false);
     }
   }, [symbol, currency, interval]);

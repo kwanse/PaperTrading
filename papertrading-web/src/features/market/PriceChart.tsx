@@ -14,6 +14,7 @@ interface Props {
   currency?: Currency;
   interval?: ChartInterval;
   onIntervalChange?: (interval: ChartInterval) => void;
+  onLoadEarlier?: () => void;
   currentPrice?: number | null;
 }
 
@@ -52,19 +53,21 @@ export const PriceChart = memo(function PriceChart(props: Props) {
     <div className="chart-caption"><strong>{coin.symbol}/{currency}</strong>
       <span>· {interval} · {props.candles ? '바이낸스' : '예시 데이터'} · KST</span></div>
     <ChartViewport key={`${coin.symbol}-${currency}-${interval}`} candles={candles}
-      interval={interval} currency={currency} coin={coin} chartType={chartType} currentPrice={props.currentPrice} />
+      interval={interval} currency={currency} coin={coin} chartType={chartType}
+      currentPrice={props.currentPrice} onLoadEarlier={props.onLoadEarlier} />
   </section>;
 });
 
-function ChartViewport({ candles, interval, currency, coin, chartType, currentPrice }: {
+function ChartViewport({ candles, interval, currency, coin, chartType, currentPrice, onLoadEarlier }: {
   candles: Candle[];
   interval: ChartInterval;
   currency: Currency;
   coin: Coin;
   chartType: 'candles' | 'line';
+  onLoadEarlier?: () => void;
   currentPrice?: number | null;
 }) {
-  const viewport = useChartViewport(candles, { interval, currentPrice });
+  const viewport = useChartViewport(candles, { interval, currentPrice, onLoadEarlier });
   const { visible, cursor } = viewport;
   const selected = cursor ? visible.find((bar) => bar.time === cursor.time) : visible.at(-1);
   const format = (value: number) => formatPrice(value, currency);
