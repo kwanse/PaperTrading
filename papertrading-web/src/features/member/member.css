@@ -32,8 +32,39 @@
   gap: 16px;
 }
 
-.member-form label, .member-id, .member-card p {
+.member-form label, .member-card p {
   font-size: 14px;
+}
+
+.member-identity {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+
+.member-identity dt {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.member-identity dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-identity div:first-child dd {
+  color: var(--accent);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.nickname-editor summary {
+  cursor: pointer;
+}
+
+.nickname-editor[open] summary {
+  margin-bottom: 14px;
 }
 
 .member-form input {
@@ -54,7 +85,7 @@
   color: var(--negative);
 }
 
-.member-card [role="status"], .member-id strong {
+.member-card [role="status"] {
   color: var(--accent);
 }
 

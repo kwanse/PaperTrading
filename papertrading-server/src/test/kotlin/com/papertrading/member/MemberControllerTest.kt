@@ -1,8 +1,10 @@
 package com.papertrading.member
 
+import com.jayway.jsonpath.JsonPath
 import com.papertrading.api.ApiErrors
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
+import org.hamcrest.Matchers.not
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -54,23 +56,26 @@ class MemberControllerTest {
     fun `signup with only credentials signs in and nickname survives logout and login`() {
         val signup = register(credentials).andExpect {
             status { isCreated() }
-            jsonPath("$.nickname") { value("Trader") }
             jsonPath("$.passwordHash") { doesNotExist() }
-        }.andReturn().request.getSession(false) as MockHttpSession
+        }.andReturn()
+        val nickname = JsonPath.read<String>(signup.response.getContentAsString(Charsets.UTF_8), "$.nickname")
+        assertThat(nickname).isNotBlank().isNotEqualToIgnoringCase("Trader").hasSizeLessThanOrEqualTo(20)
+        val owner = signup.request.getSession(false) as MockHttpSession
+        api.get(sessionPath) { session = owner }.andExpect { jsonPath("$.nickname") { value(nickname) } }
         val hash = jdbc.sql("SELECT password_hash FROM members").query(String::class.java).single()
         assertThat(MemberConfiguration().passwordEncoder().matches("test password", hash)).isTrue()
 
         api.patch(nicknamePath) {
-            session = signup
+            session = owner
             contentType = APPLICATION_JSON
             content = """{"nickname":"연습 투자자"}"""
         }.andExpect { status { isOk() } }
-        api.get(sessionPath) { session = signup }.andExpect {
+        api.get(sessionPath) { session = owner }.andExpect {
             jsonPath("$.nickname") { value("연습 투자자") }
             header { string("Cache-Control", "no-store") }
         }
-        api.delete(sessionPath) { session = signup }.andExpect { status { isNoContent() } }
-        assertThat(signup.isInvalid).isTrue()
+        api.delete(sessionPath) { session = owner }.andExpect { status { isNoContent() } }
+        assertThat(owner.isInvalid).isTrue()
         api.get(sessionPath).andExpect { status { isNoContent() } }
 
         val previous = MockHttpSession()
@@ -88,12 +93,23 @@ class MemberControllerTest {
 
     @Test
     fun `case variants conflict while different members can share a nickname`() {
-        register(credentials).andExpect { status { isCreated() } }
+        val first = register(credentials).andExpect { status { isCreated() } }.andReturn()
+        val nickname = JsonPath.read<String>(first.response.getContentAsString(Charsets.UTF_8), "$.nickname")
         register(credentials.replace("Trader", "trADER")).andExpect { status { isConflict() } }
-        register("""{"loginId":"other","password":"test password","nickname":"Trader"}""").andExpect {
+        val other = register("""{"loginId":"other","password":"test password","nickname":"직접 입력"}""").andExpect {
             status { isCreated() }
-            jsonPath("$.nickname") { value("Trader") }
+            jsonPath("$.nickname") { value(not("직접 입력")) }
+        }.andReturn().request.getSession(false) as MockHttpSession
+        api.patch(nicknamePath) {
+            session = other
+            contentType = APPLICATION_JSON
+            content = """{"nickname":"$nickname"}"""
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.loginId") { value("other") }
         }
+        assertThat(jdbc.sql("SELECT count(*) FROM members WHERE nickname = ?").param(nickname)
+            .query(Int::class.java).single()).isEqualTo(2)
     }
 
     @Test
@@ -149,7 +165,7 @@ class MemberControllerTest {
             content = """{"nickname":"이전 계정"}"""
         }.andExpect { status { isUnauthorized() } }
         withdraw(otherDevice).andExpect { status { isUnauthorized() } }
-        api.get(sessionPath) { session = newOwner }.andExpect { jsonPath("$.nickname") { value("Trader") } }
+        api.get(sessionPath) { session = newOwner }.andExpect { jsonPath("$.loginId") { value("trader") } }
     }
 
     private fun withdraw(signedIn: MockHttpSession?, password: String = "test password") =

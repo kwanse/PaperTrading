@@ -24,11 +24,11 @@ private const val SESSION_MEMBER_ID = "member.id"
 class MemberController(private val members: MemberService) {
     @PostMapping(consumes = [APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
-    fun register(@RequestBody signup: SignupRequest, request: HttpServletRequest): MemberProfile =
+    fun register(@RequestBody signup: MemberCredentials, request: HttpServletRequest): MemberProfile =
         signIn(request, members.register(signup))
 
     @PostMapping("/session", consumes = [APPLICATION_JSON_VALUE])
-    fun login(@RequestBody login: LoginRequest, request: HttpServletRequest): MemberProfile =
+    fun login(@RequestBody login: MemberCredentials, request: HttpServletRequest): MemberProfile =
         signIn(request, members.authenticate(login))
 
     @GetMapping("/session")

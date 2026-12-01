@@ -39,10 +39,8 @@ export function login(loginId: string, password: string) {
   return sendMember(sessionPath, 'POST', { loginId, password });
 }
 
-export function register(loginId: string, password: string, nickname: string) {
-  const fields: Record<string, string> = { loginId, password };
-  if (nickname.trim()) fields.nickname = nickname;
-  return sendMember(membersPath, 'POST', fields);
+export function register(loginId: string, password: string) {
+  return sendMember(membersPath, 'POST', { loginId, password });
 }
 
 export function changeNickname(nickname: string) {

@@ -10,12 +10,20 @@ type Mode = 'login' | 'signup';
 
 export function MemberPage({ session, mode }: { session: ReturnType<typeof useMemberSession>; mode: Mode }) {
   const [withdrawn, setWithdrawn] = useState(false);
+  const [signupComplete, setSignupComplete] = useState(false);
   if (session.loading) return <section className="member-card" role="status">계정을 확인하고 있습니다.</section>;
   if (session.error) return <section className="member-card">
     <p role="alert">{session.error}</p>
     <button className="primary-button" onClick={session.retry}>다시 시도</button>
   </section>;
-  if (session.member && mode === 'signup') return <Navigate to="/member" replace />;
+  if (session.member && mode === 'signup') {
+    if (!signupComplete) return <Navigate to="/member" replace />;
+    return <section className="member-card">
+      <h1>회원가입 완료</h1>
+      <MemberIdentity member={session.member} />
+      <Link className="primary-button" to="/member" replace>내 계정으로</Link>
+    </section>;
+  }
 
   return <section className="member-card">
     {withdrawn && !session.member && mode === 'login' && <p role="status">회원탈퇴가 완료되었습니다.</p>}
@@ -26,9 +34,17 @@ export function MemberPage({ session, mode }: { session: ReturnType<typeof useMe
       }} />
       : <CredentialsForm key={mode} mode={mode} onSuccess={(member) => {
         setWithdrawn(false);
+        setSignupComplete(mode === 'signup');
         session.setMember(member);
       }} />}
   </section>;
+}
+
+function MemberIdentity({ member }: { member: Member }) {
+  return <dl className="member-identity">
+    <div><dt>내 닉네임</dt><dd>{member.nickname}</dd></div>
+    <div><dt>로그인 아이디</dt><dd>{member.loginId}</dd></div>
+  </dl>;
 }
 
 function CredentialsForm({ mode, onSuccess }: { mode: Mode; onSuccess: (member: Member) => void }) {
@@ -46,9 +62,7 @@ function CredentialsForm({ mode, onSuccess }: { mode: Mode; onSuccess: (member: 
     setPending(true);
     setError('');
     try {
-      const member = signup
-        ? await register(loginId, password, String(fields.get('nickname') ?? ''))
-        : await login(loginId, password);
+      const member = signup ? await register(loginId, password) : await login(loginId, password);
       onSuccess(member);
     } catch (failure) {
       setError(memberErrorMessage(failure));
@@ -71,9 +85,7 @@ function CredentialsForm({ mode, onSuccess }: { mode: Mode; onSuccess: (member: 
           aria-describedby={signup ? 'pw-help' : undefined} />
       </label>
       {signup && <small id="pw-help">8~128자로 입력해 주세요.</small>}
-      {signup && <label>닉네임 (선택)
-        <input name="nickname" autoComplete="nickname" maxLength={20} placeholder="비워 두면 아이디를 사용합니다" />
-      </label>}
+      {signup && <p>닉네임은 가입하면 자동으로 정해집니다. 나중에 내 계정에서 변경할 수 있습니다.</p>}
       {error && <p role="alert">{error}</p>}
       <button className="primary-button" disabled={pending}>{title}</button>
     </form>
@@ -157,16 +169,20 @@ function ProfileForm({ member, onChange, onWithdrawal }: {
 
   return <>
     <h1>내 계정</h1>
-    <p className="member-id">아이디 <strong>{member.loginId}</strong></p>
-    <form className="member-form" onSubmit={save}>
-      <label>닉네임
-        <input name="nickname" autoComplete="nickname" maxLength={20} required value={nickname}
-          onChange={(event) => { setNickname(event.target.value); setNotice(''); }} />
-      </label>
-      <button className="primary-button" disabled={pending || !nickname.trim() || nickname.trim() === member.nickname}>
-        닉네임 저장
-      </button>
-    </form>
+    <MemberIdentity member={member} />
+    <details className="nickname-editor">
+      <summary>닉네임 변경</summary>
+      <form className="member-form" onSubmit={save}>
+        <label>새 닉네임
+          <input name="nickname" autoComplete="nickname" maxLength={20} required value={nickname}
+            onChange={(event) => { setNickname(event.target.value); setNotice(''); }} />
+        </label>
+        <small>다른 회원과 같은 닉네임을 사용할 수 있습니다.</small>
+        <button className="primary-button" disabled={pending || !nickname.trim() || nickname.trim() === member.nickname}>
+          닉네임 저장
+        </button>
+      </form>
+    </details>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <button className="member-secondary" disabled={pending} onClick={signOut}>로그아웃</button>

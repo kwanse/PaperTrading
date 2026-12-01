@@ -13,11 +13,15 @@ import java.util.UUID
 
 data class MemberProfile(val loginId: String, val nickname: String)
 class AuthenticatedMember(val id: UUID, val profile: MemberProfile)
-class SignupRequest(val loginId: String, val password: String, val nickname: String? = null)
-class LoginRequest(val loginId: String, val password: String)
+class MemberCredentials(val loginId: String, val password: String)
 class NicknameRequest(val nickname: String)
 class WithdrawalRequest(val password: String)
 private class StoredMember(val member: AuthenticatedMember, val passwordHash: String)
+
+private val nicknameAdjectives = listOf("차분한", "느긋한", "용감한", "활기찬", "다정한", "씩씩한", "명랑한", "신중한")
+private val nicknameAnimals = listOf("수달", "여우", "고래", "펭귄", "다람쥐", "고양이", "거북이", "토끼")
+
+private fun generateNickname() = "${nicknameAdjectives.random()} ${nicknameAnimals.random()}"
 
 @Configuration
 class MemberConfiguration {
@@ -30,13 +34,13 @@ class MemberService(private val jdbc: JdbcClient, private val passwords: Passwor
     private val loginIdPattern = Regex("[A-Za-z0-9_]{1,20}")
     private val missingMemberHash = passwords.encode("unused member credential")
 
-    fun register(request: SignupRequest): AuthenticatedMember {
+    fun register(request: MemberCredentials): AuthenticatedMember {
         val loginId = request.loginId.trim()
         require(loginIdPattern.matches(loginId)) { "아이디는 영문, 숫자, 밑줄로 1~20자까지 입력해 주세요." }
         require(request.password.length in 8..128 && request.password.isNotBlank()) {
             "비밀번호는 8~128자로 입력해 주세요."
         }
-        val member = MemberProfile(loginId.lowercase(), validNickname(request.nickname ?: loginId))
+        val member = MemberProfile(loginId.lowercase(), generateNickname())
         val id = try {
             jdbc.sql("INSERT INTO members (login_id, password_hash, nickname) VALUES (?, ?, ?) RETURNING member_id")
                 .params(member.loginId, passwords.encode(request.password), member.nickname)
@@ -48,7 +52,7 @@ class MemberService(private val jdbc: JdbcClient, private val passwords: Passwor
         return AuthenticatedMember(id, member)
     }
 
-    fun authenticate(request: LoginRequest): AuthenticatedMember {
+    fun authenticate(request: MemberCredentials): AuthenticatedMember {
         val loginId = request.loginId.trim()
         if (!loginIdPattern.matches(loginId) || request.password.length !in 8..128) throw invalidLogin()
         val stored = jdbc.sql("SELECT member_id, login_id, nickname, password_hash FROM members WHERE login_id = ?")
