@@ -111,6 +111,54 @@ class MemberControllerTest {
         }.andExpect { status { isUnauthorized() } }
     }
 
+    @Test
+    fun `withdrawal requires a session and the current password`() {
+        val owner = register(credentials).andReturn().request.getSession(false) as MockHttpSession
+        withdraw(null).andExpect { status { isUnauthorized() } }
+        withdraw(owner, "incorrect password").andExpect { status { isForbidden() } }
+        api.get(sessionPath) { session = owner }.andExpect {
+            status { isOk() }
+            jsonPath("$.loginId") { value("trader") }
+        }
+    }
+
+    @Test
+    fun `withdrawal deletes only the current account and old sessions cannot access a reused login ID`() {
+        val owner = register(credentials).andReturn().request.getSession(false) as MockHttpSession
+        val otherDevice = api.post(sessionPath) {
+            contentType = APPLICATION_JSON
+            content = credentials
+        }.andReturn().request.getSession(false) as MockHttpSession
+        register(credentials.replace("Trader", "Other")).andExpect { status { isCreated() } }
+
+        withdraw(owner).andExpect { status { isNoContent() } }
+        assertThat(owner.isInvalid).isTrue()
+        assertThat(jdbc.sql("SELECT login_id FROM members").query(String::class.java).list())
+            .containsExactly("other")
+        api.post(sessionPath) {
+            contentType = APPLICATION_JSON
+            content = credentials
+        }.andExpect { status { isUnauthorized() } }
+
+        val newOwner = register(credentials).andExpect { status { isCreated() } }
+            .andReturn().request.getSession(false) as MockHttpSession
+        api.get(sessionPath) { session = otherDevice }.andExpect { status { isNoContent() } }
+        api.patch(nicknamePath) {
+            session = otherDevice
+            contentType = APPLICATION_JSON
+            content = """{"nickname":"이전 계정"}"""
+        }.andExpect { status { isUnauthorized() } }
+        withdraw(otherDevice).andExpect { status { isUnauthorized() } }
+        api.get(sessionPath) { session = newOwner }.andExpect { jsonPath("$.nickname") { value("Trader") } }
+    }
+
+    private fun withdraw(signedIn: MockHttpSession?, password: String = "test password") =
+        api.delete("/api/members/me") {
+            signedIn?.let { session = it }
+            contentType = APPLICATION_JSON
+            content = """{"password":"$password"}"""
+        }
+
     private fun register(body: String) = api.post("/api/members") {
         contentType = APPLICATION_JSON
         content = body

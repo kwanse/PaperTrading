@@ -53,6 +53,14 @@ export async function logout() {
   await request(sessionPath, { method: 'DELETE' });
 }
 
+export async function withdrawMembership(password: string) {
+  await request(`${membersPath}/me`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+}
+
 export function memberErrorMessage(error: unknown) {
   return error instanceof MemberApiError ? error.message : '서버에 연결할 수 없습니다. 다시 시도해 주세요.';
 }

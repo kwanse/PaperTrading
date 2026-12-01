@@ -15,8 +15,9 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
+import java.util.UUID
 
-private const val SESSION_LOGIN_ID = "member.loginId"
+private const val SESSION_MEMBER_ID = "member.id"
 
 @RestController
 @RequestMapping("/api/members")
@@ -32,7 +33,7 @@ class MemberController(private val members: MemberService) {
 
     @GetMapping("/session")
     fun session(request: HttpServletRequest): ResponseEntity<MemberProfile> {
-        val member = sessionLoginId(request)?.let(members::profile)
+        val member = sessionMemberId(request)?.let(members::profile)
         val status = if (member == null) HttpStatus.NO_CONTENT else HttpStatus.OK
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(member)
     }
@@ -45,20 +46,28 @@ class MemberController(private val members: MemberService) {
 
     @PatchMapping("/me/nickname", consumes = [APPLICATION_JSON_VALUE])
     fun updateNickname(@RequestBody change: NicknameRequest, request: HttpServletRequest): MemberProfile {
-        val loginId = sessionLoginId(request) ?: throw loginRequired()
-        return members.changeNickname(loginId, change.nickname)
+        val memberId = sessionMemberId(request) ?: throw loginRequired()
+        return members.changeNickname(memberId, change.nickname)
+    }
+
+    @DeleteMapping("/me", consumes = [APPLICATION_JSON_VALUE])
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun withdraw(@RequestBody withdrawal: WithdrawalRequest, request: HttpServletRequest) {
+        val memberId = sessionMemberId(request) ?: throw loginRequired()
+        members.withdraw(memberId, withdrawal.password)
+        logout(request)
     }
 
     @ExceptionHandler(ResponseStatusException::class)
     fun memberError(error: ResponseStatusException) =
         ResponseEntity.status(error.statusCode).body(mapOf("message" to error.reason))
 
-    private fun signIn(request: HttpServletRequest, member: MemberProfile): MemberProfile {
+    private fun signIn(request: HttpServletRequest, member: AuthenticatedMember): MemberProfile {
         request.getSession(false)?.invalidate()
-        request.getSession(true).setAttribute(SESSION_LOGIN_ID, member.loginId)
-        return member
+        request.getSession(true).setAttribute(SESSION_MEMBER_ID, member.id)
+        return member.profile
     }
 
-    private fun sessionLoginId(request: HttpServletRequest) =
-        request.getSession(false)?.getAttribute(SESSION_LOGIN_ID) as String?
+    private fun sessionMemberId(request: HttpServletRequest) =
+        request.getSession(false)?.getAttribute(SESSION_MEMBER_ID) as UUID?
 }

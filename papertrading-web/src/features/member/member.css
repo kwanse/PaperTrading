@@ -65,3 +65,11 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.withdraw-button {
+  padding: 10px 17px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: var(--negative);
+  font-size: 14px;
+}

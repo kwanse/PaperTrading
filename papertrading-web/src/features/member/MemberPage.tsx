@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { changeNickname, login, logout, MemberApiError, memberErrorMessage, register, type Member } from './memberApi';
+import {
+  changeNickname, login, logout, MemberApiError, memberErrorMessage, register, withdrawMembership, type Member,
+} from './memberApi';
 import type { useMemberSession } from './useMemberSession';
 import './member.css';
 
 type Mode = 'login' | 'signup';
 
 export function MemberPage({ session, mode }: { session: ReturnType<typeof useMemberSession>; mode: Mode }) {
+  const [withdrawn, setWithdrawn] = useState(false);
   if (session.loading) return <section className="member-card" role="status">계정을 확인하고 있습니다.</section>;
   if (session.error) return <section className="member-card">
     <p role="alert">{session.error}</p>
@@ -15,9 +18,16 @@ export function MemberPage({ session, mode }: { session: ReturnType<typeof useMe
   if (session.member && mode === 'signup') return <Navigate to="/member" replace />;
 
   return <section className="member-card">
+    {withdrawn && !session.member && mode === 'login' && <p role="status">회원탈퇴가 완료되었습니다.</p>}
     {session.member
-      ? <ProfileForm member={session.member} onChange={session.setMember} />
-      : <CredentialsForm key={mode} mode={mode} onSuccess={session.setMember} />}
+      ? <ProfileForm member={session.member} onChange={session.setMember} onWithdrawal={() => {
+        session.setMember(null);
+        setWithdrawn(true);
+      }} />
+      : <CredentialsForm key={mode} mode={mode} onSuccess={(member) => {
+        setWithdrawn(false);
+        session.setMember(member);
+      }} />}
   </section>;
 }
 
@@ -73,11 +83,16 @@ function CredentialsForm({ mode, onSuccess }: { mode: Mode; onSuccess: (member: 
   </>;
 }
 
-function ProfileForm({ member, onChange }: { member: Member; onChange: (member: Member | null) => void }) {
+function ProfileForm({ member, onChange, onWithdrawal }: {
+  member: Member;
+  onChange: (member: Member | null) => void;
+  onWithdrawal: () => void;
+}) {
   const [nickname, setNickname] = useState(member.nickname);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [confirmingWithdrawal, setConfirmingWithdrawal] = useState(false);
 
   async function update(action: () => Promise<void>) {
     if (pending) return;
@@ -111,6 +126,35 @@ function ProfileForm({ member, onChange }: { member: Member; onChange: (member: 
     });
   }
 
+  function showWithdrawalForm(show: boolean) {
+    setConfirmingWithdrawal(show);
+    setError('');
+    setNotice('');
+  }
+
+  function withdraw(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const password = String(new FormData(event.currentTarget).get('password'));
+    void update(async () => {
+      await withdrawMembership(password);
+      onWithdrawal();
+    });
+  }
+
+  if (confirmingWithdrawal) return <>
+    <h1>회원탈퇴</h1>
+    <p><strong>{member.loginId}</strong> 계정을 삭제하면 복구할 수 없습니다.</p>
+    <form className="member-form" onSubmit={withdraw}>
+      <label>현재 비밀번호
+        <input name="password" type="password" autoComplete="current-password" required maxLength={128} autoFocus />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button className="withdraw-button" type="submit" disabled={pending}>계정 영구 삭제</button>
+      <button className="member-secondary" type="button" disabled={pending}
+        onClick={() => showWithdrawalForm(false)}>취소</button>
+    </form>
+  </>;
+
   return <>
     <h1>내 계정</h1>
     <p className="member-id">아이디 <strong>{member.loginId}</strong></p>
@@ -126,5 +170,6 @@ function ProfileForm({ member, onChange }: { member: Member; onChange: (member: 
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <button className="member-secondary" disabled={pending} onClick={signOut}>로그아웃</button>
+    <button className="member-secondary" disabled={pending} onClick={() => showWithdrawalForm(true)}>회원탈퇴</button>
   </>;
 }

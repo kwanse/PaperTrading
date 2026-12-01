@@ -9,12 +9,15 @@ import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
+import java.util.UUID
 
 data class MemberProfile(val loginId: String, val nickname: String)
+class AuthenticatedMember(val id: UUID, val profile: MemberProfile)
 class SignupRequest(val loginId: String, val password: String, val nickname: String? = null)
 class LoginRequest(val loginId: String, val password: String)
 class NicknameRequest(val nickname: String)
-private class StoredMember(val profile: MemberProfile, val passwordHash: String)
+class WithdrawalRequest(val password: String)
+private class StoredMember(val member: AuthenticatedMember, val passwordHash: String)
 
 @Configuration
 class MemberConfiguration {
@@ -27,52 +30,66 @@ class MemberService(private val jdbc: JdbcClient, private val passwords: Passwor
     private val loginIdPattern = Regex("[A-Za-z0-9_]{1,20}")
     private val missingMemberHash = passwords.encode("unused member credential")
 
-    fun register(request: SignupRequest): MemberProfile {
+    fun register(request: SignupRequest): AuthenticatedMember {
         val loginId = request.loginId.trim()
         require(loginIdPattern.matches(loginId)) { "아이디는 영문, 숫자, 밑줄로 1~20자까지 입력해 주세요." }
         require(request.password.length in 8..128 && request.password.isNotBlank()) {
             "비밀번호는 8~128자로 입력해 주세요."
         }
         val member = MemberProfile(loginId.lowercase(), validNickname(request.nickname ?: loginId))
-        try {
-            jdbc.sql("INSERT INTO members (login_id, password_hash, nickname) VALUES (?, ?, ?)")
+        val id = try {
+            jdbc.sql("INSERT INTO members (login_id, password_hash, nickname) VALUES (?, ?, ?) RETURNING member_id")
                 .params(member.loginId, passwords.encode(request.password), member.nickname)
-                .update()
+                .query(UUID::class.java)
+                .single()
         } catch (duplicate: DuplicateKeyException) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다.", duplicate)
         }
-        return member
+        return AuthenticatedMember(id, member)
     }
 
-    fun authenticate(request: LoginRequest): MemberProfile {
+    fun authenticate(request: LoginRequest): AuthenticatedMember {
         val loginId = request.loginId.trim()
         if (!loginIdPattern.matches(loginId) || request.password.length !in 8..128) throw invalidLogin()
-        val stored = jdbc.sql("SELECT login_id, nickname, password_hash FROM members WHERE login_id = ?")
+        val stored = jdbc.sql("SELECT member_id, login_id, nickname, password_hash FROM members WHERE login_id = ?")
             .param(loginId.lowercase())
             .query { row, _ ->
-                val member = MemberProfile(row.getString("login_id"), row.getString("nickname"))
+                val profile = MemberProfile(row.getString("login_id"), row.getString("nickname"))
+                val member = AuthenticatedMember(row.getObject("member_id", UUID::class.java), profile)
                 StoredMember(member, row.getString("password_hash"))
             }.optional().orElse(null)
         val matches = passwords.matches(request.password, stored?.passwordHash ?: missingMemberHash)
         if (!matches || stored == null) throw invalidLogin()
-        return stored.profile
+        return stored.member
     }
 
-    fun profile(loginId: String): MemberProfile? =
-        jdbc.sql("SELECT nickname FROM members WHERE login_id = ?")
-            .param(loginId)
-            .query(String::class.java)
+    fun profile(memberId: UUID): MemberProfile? =
+        jdbc.sql("SELECT login_id, nickname FROM members WHERE member_id = ?")
+            .param(memberId)
+            .query(MemberProfile::class.java)
             .optional()
-            .map { MemberProfile(loginId, it) }
             .orElse(null)
 
-    fun changeNickname(loginId: String, nickname: String): MemberProfile {
-        val member = MemberProfile(loginId, validNickname(nickname))
-        val updated = jdbc.sql("UPDATE members SET nickname = ? WHERE login_id = ?")
-            .params(member.nickname, loginId)
+    fun changeNickname(memberId: UUID, nickname: String): MemberProfile =
+        jdbc.sql("UPDATE members SET nickname = ? WHERE member_id = ? RETURNING login_id, nickname")
+            .params(validNickname(nickname), memberId)
+            .query(MemberProfile::class.java)
+            .optional()
+            .orElseThrow(::loginRequired)
+
+    fun withdraw(memberId: UUID, password: String) {
+        val hash = jdbc.sql("SELECT password_hash FROM members WHERE member_id = ?")
+            .param(memberId)
+            .query(String::class.java)
+            .optional()
+            .orElseThrow(::loginRequired)
+        if (password.length !in 8..128 || !passwords.matches(password, hash)) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "현재 비밀번호를 확인해 주세요.")
+        }
+        val deleted = jdbc.sql("DELETE FROM members WHERE member_id = ? AND password_hash = ?")
+            .params(memberId, hash)
             .update()
-        if (updated == 0) throw loginRequired()
-        return member
+        if (deleted == 0) throw loginRequired()
     }
 
     private fun validNickname(input: String): String {
