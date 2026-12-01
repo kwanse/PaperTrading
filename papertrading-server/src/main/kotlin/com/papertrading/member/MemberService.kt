@@ -2,7 +2,6 @@ package com.papertrading.member
 
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.dao.DuplicateKeyException
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -31,32 +30,29 @@ class MemberConfiguration {
 
 @Service
 class MemberService(private val jdbc: JdbcClient, private val passwords: PasswordEncoder) {
-    private val loginIdPattern = Regex("[A-Za-z0-9_]{1,20}")
     private val missingMemberHash = passwords.encode("unused member credential")
 
     fun register(request: MemberCredentials): AuthenticatedMember {
-        val loginId = request.loginId.trim()
-        require(loginIdPattern.matches(loginId)) { "아이디는 영문, 숫자, 밑줄로 1~20자까지 입력해 주세요." }
-        require(request.password.length in 8..128 && request.password.isNotBlank()) {
-            "비밀번호는 8~128자로 입력해 주세요."
-        }
-        val member = MemberProfile(loginId.lowercase(), generateNickname())
-        val id = try {
-            jdbc.sql("INSERT INTO members (login_id, password_hash, nickname) VALUES (?, ?, ?) RETURNING member_id")
-                .params(member.loginId, passwords.encode(request.password), member.nickname)
-                .query(UUID::class.java)
-                .single()
-        } catch (duplicate: DuplicateKeyException) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다.", duplicate)
-        }
+        require(request.loginId.isNotEmpty()) { "아이디를 입력해 주세요." }
+        require(request.password.isNotEmpty()) { "비밀번호를 입력해 주세요." }
+        val member = MemberProfile(request.loginId.lowercase(), generateNickname())
+        val id = jdbc.sql(
+            """
+            INSERT INTO members (login_id, password_hash, nickname) VALUES (?, ?, ?)
+            ON CONFLICT ON CONSTRAINT members_login_id_unique DO NOTHING
+            RETURNING member_id
+            """.trimIndent()
+        ).params(member.loginId, passwords.encode(request.password), member.nickname)
+            .query(UUID::class.java)
+            .optional()
+            .orElseThrow { ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다.") }
         return AuthenticatedMember(id, member)
     }
 
     fun authenticate(request: MemberCredentials): AuthenticatedMember {
-        val loginId = request.loginId.trim()
-        if (!loginIdPattern.matches(loginId) || request.password.length !in 8..128) throw invalidLogin()
+        if (request.loginId.isEmpty() || request.password.isEmpty()) throw invalidLogin()
         val stored = jdbc.sql("SELECT member_id, login_id, nickname, password_hash FROM members WHERE login_id = ?")
-            .param(loginId.lowercase())
+            .param(request.loginId.lowercase())
             .query { row, _ ->
                 val profile = MemberProfile(row.getString("login_id"), row.getString("nickname"))
                 val member = AuthenticatedMember(row.getObject("member_id", UUID::class.java), profile)
@@ -87,7 +83,7 @@ class MemberService(private val jdbc: JdbcClient, private val passwords: Passwor
             .query(String::class.java)
             .optional()
             .orElseThrow(::loginRequired)
-        if (password.length !in 8..128 || !passwords.matches(password, hash)) {
+        if (!passwords.matches(password, hash)) {
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "현재 비밀번호를 확인해 주세요.")
         }
         val deleted = jdbc.sql("DELETE FROM members WHERE member_id = ? AND password_hash = ?")

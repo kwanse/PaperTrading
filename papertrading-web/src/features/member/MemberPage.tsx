@@ -75,16 +75,11 @@ function CredentialsForm({ mode, onSuccess }: { mode: Mode; onSuccess: (member: 
     <h1>{title}</h1>
     <form className="member-form" onSubmit={submit}>
       <label>아이디
-        <input name="loginId" autoComplete="username" autoCapitalize="none" spellCheck={false}
-          required maxLength={20} pattern="[A-Za-z0-9_]+" aria-describedby={signup ? 'login-id-help' : undefined} />
+        <input name="loginId" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
       </label>
-      {signup && <small id="login-id-help">영문, 숫자, 밑줄로 최대 20자. 대소문자는 구분하지 않습니다.</small>}
       <label>비밀번호
-        <input name="password" type="password" required minLength={signup ? 8 : undefined} maxLength={128}
-          autoComplete={signup ? 'new-password' : 'current-password'}
-          aria-describedby={signup ? 'pw-help' : undefined} />
+        <input name="password" type="password" required autoComplete={signup ? 'new-password' : 'current-password'} />
       </label>
-      {signup && <small id="pw-help">8~128자로 입력해 주세요.</small>}
       {signup && <p>닉네임은 가입하면 자동으로 정해집니다. 나중에 내 계정에서 변경할 수 있습니다.</p>}
       {error && <p role="alert">{error}</p>}
       <button className="primary-button" disabled={pending}>{title}</button>
@@ -158,7 +153,7 @@ function ProfileForm({ member, onChange, onWithdrawal }: {
     <p><strong>{member.loginId}</strong> 계정을 삭제하면 복구할 수 없습니다.</p>
     <form className="member-form" onSubmit={withdraw}>
       <label>현재 비밀번호
-        <input name="password" type="password" autoComplete="current-password" required maxLength={128} autoFocus />
+        <input name="password" type="password" autoComplete="current-password" required autoFocus />
       </label>
       {error && <p role="alert">{error}</p>}
       <button className="withdraw-button" type="submit" disabled={pending}>계정 영구 삭제</button>

@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import java.util.UUID
 
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -114,8 +115,8 @@ class MemberControllerTest {
 
     @Test
     fun `invalid input is rejected and failed authentication cannot change a nickname`() {
-        register(credentials.replace("Trader", "   ")).andExpect { status { isBadRequest() } }
-        register(credentials.replace("test password", "short")).andExpect { status { isBadRequest() } }
+        register(credentials.replace("Trader", "")).andExpect { status { isBadRequest() } }
+        register(credentials.replace("test password", "")).andExpect { status { isBadRequest() } }
         register(credentials).andExpect { status { isCreated() } }
         api.post(sessionPath) {
             contentType = APPLICATION_JSON
@@ -125,6 +126,25 @@ class MemberControllerTest {
             contentType = APPLICATION_JSON
             content = """{"nickname":"다른 이름"}"""
         }.andExpect { status { isUnauthorized() } }
+    }
+
+    @Test
+    fun `credentials have no application length or character format restrictions`() {
+        val longId = List(160) { UUID.randomUUID().toString() }.joinToString("")
+        val examples = listOf(" 한글 이메일+🐳@예시.한국 " to "1", longId to "긴 비밀번호! ".repeat(50))
+        for ((loginId, password) in examples) {
+            val body = """{"loginId":"$loginId","password":"$password"}"""
+            register(body).andExpect {
+                status { isCreated() }
+                jsonPath("$.loginId") { value(loginId) }
+            }
+            register(body).andExpect { status { isConflict() } }
+            val signedIn = api.post(sessionPath) {
+                contentType = APPLICATION_JSON
+                content = body
+            }.andExpect { status { isOk() } }.andReturn().request.getSession(false) as MockHttpSession
+            withdraw(signedIn, password).andExpect { status { isNoContent() } }
+        }
     }
 
     @Test
