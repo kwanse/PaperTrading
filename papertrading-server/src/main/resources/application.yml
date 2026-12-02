@@ -16,6 +16,9 @@ spring:
     hikari:
       maximum-pool-size: 12
       connection-timeout: 3000
+  flyway:
+    # Existing member databases may already have V5–V7 without the candle migrations V3 and V4.
+    out-of-order: true
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -32,9 +35,15 @@ management:
     health:
       show-details: when_authorized
 market:
-  symbols: ${MARKET_SYMBOLS:BTCUSDT,ETHUSDT,SOLUSDT}
+  symbols: ${MARKET_SYMBOLS:ALL}
   enabled: ${MARKET_ENABLED:true}
+  previous-candle-url: ${MARKET_PREVIOUS_CANDLE_URL:}
+  previous-candle-user: ${MARKET_PREVIOUS_CANDLE_USER:papertrading}
+  previous-candle-password: ${MARKET_PREVIOUS_CANDLE_PASSWORD:}
+  candle-path: ${MARKET_CANDLE_PATH:./var/candles}
   journal-path: ${MARKET_JOURNAL_PATH:./var/journal}
+  daily-archive: ${MARKET_DAILY_ARCHIVE:true}
+  pack-storage-url: ${MARKET_PACK_STORAGE_URL:http://127.0.0.1:8081}
   archive-path: ${MARKET_ARCHIVE_PATH:./var/archives}
   max-pending-records: 100000
   min-free-disk-bytes: 2147483648

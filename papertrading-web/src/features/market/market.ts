@@ -1,9 +1,12 @@
-export interface Coin {
+export interface MarketAsset {
   symbol: string;
   name: string;
   englishName: string;
   mark: string;
   color: string;
+}
+
+export interface Coin extends MarketAsset {
   price: number;
   change: number;
   volume: number;
@@ -59,7 +62,13 @@ export function findCoin(symbol: string) {
   return mockCoins.find((coin) => coin.symbol === symbol);
 }
 
-export function matchesCoin(coin: Coin, query: string) {
+export function marketAsset(symbol: string): MarketAsset {
+  const known = findCoin(symbol);
+  if (known) return known;
+  return { symbol, name: symbol, englishName: symbol, mark: Array.from(symbol)[0], color: '#537899' };
+}
+
+export function matchesCoin(coin: MarketAsset, query: string) {
   const normalized = query.trim().toLowerCase();
   return `${coin.symbol} ${coin.name} ${coin.englishName}`.toLowerCase().includes(normalized);
 }

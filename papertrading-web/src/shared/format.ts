@@ -1,14 +1,18 @@
 export const formatMoney = (value: number) => Math.round(value).toLocaleString('ko-KR');
 
+const quotePrice = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 8 });
+const largeQuotePrice = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
+const wholeWon = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
+const fractionalWon = new Intl.NumberFormat('ko-KR', { maximumSignificantDigits: 6 });
+const compactVolume = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 2 });
+
 export function formatPrice(value: number, currency: 'USDT' | 'KRW' = 'USDT') {
   if (!Number.isFinite(value)) return '—';
-  const digits = currency === 'KRW' && value >= 1 ? 0 : (Math.abs(value) >= 1 ? 2 : 8);
-  return value.toLocaleString('ko-KR', { maximumFractionDigits: digits });
+  if (currency === 'KRW' && value >= 1) return (value >= 1000 ? wholeWon : fractionalWon).format(value);
+  return (value >= 1000 ? largeQuotePrice : quotePrice).format(value);
 }
 
-export const formatMarketVolume = (value: number) => value.toLocaleString('ko-KR', {
-  notation: 'compact', maximumFractionDigits: 2,
-});
+export const formatMarketVolume = (value: number) => compactVolume.format(value);
 
 export const formatQuantity = (value: number) => value.toLocaleString('en-US', {
   maximumFractionDigits: 8,

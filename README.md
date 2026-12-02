@@ -23,25 +23,25 @@ Git은 저장소 루트에서 관리합니다. 클라이언트와 서버 폴더 
 ## 현재 개발 상태
 
 - 클라이언트: 마켓 개요, Trading Data, 종목 상세와 차트, 모의 주문, 내 자산 화면을 구현했습니다.
-- 서버: 바이낸스·업비트 WebSocket 수신, RocksDB 저널, PostgreSQL 멱등 배치와 과거 복구를 구현했습니다.
+- 서버: 바이낸스·업비트 WebSocket 수신, 인스턴스 디스크의 RocksDB 저널·캔들 저장소와 과거 복구를 구현했습니다.
 - 실시간 화면: 현재가, 호가, 최근 시장 체결, 캔들, 마켓 개요와 Trading Data를 서버에 연결합니다.
 - 캔들: 1s 원본에서 15m·1H·4H·1D·1W를 계산합니다. USDT는 최대 5년, KRW는 최근 30일입니다.
-- 원화 환산: 업비트 KRW-USDT 가격을 사용합니다. 조회 기간 내 실제 수집·복구된 구간부터 표시됩니다.
+- 원화 환산: 업비트 KRW-USDT 가격을 사용합니다. 당일은 디스크에 수집된 캔들, 이전 날짜는 PackStorage에서 읽은 캔들을 표시합니다. 누락된 시간은 비워 둡니다.
 - 내 자산과 기존 모의 계정은 예시 상태입니다. 실시간 시세에 대한 주문·정산은 후속 개발 범위입니다.
 
 ## 서버 실행
 
-JDK 21과 Docker가 필요합니다. 기본 수집 종목은 BTCUSDT·ETHUSDT·SOLUSDT입니다.
+서버에는 JDK 21과 회원 데이터용 PostgreSQL이 필요합니다. 기본값은 바이낸스에서 거래 중인 USDT 현물 전체이며 신규 상장을 자동 반영합니다.
 
 ```sh
-docker compose up -d postgres
+docker compose up -d --wait postgres
 cd papertrading-server
 ./gradlew bootRun
 ```
 
-서버는 http://127.0.0.1:8080 에서 실행됩니다. 최초 실행 시 실시간 수신과 과거 복구가 함께 시작됩니다.
-5년치 초봉은 종목당 약 1.58억 행이므로 충분한 저장 공간을 준비하고 수집 종목을 조절하세요.
-RocksDB의 `papertrading-server/var/`와 PostgreSQL 볼륨은 재시작 후에도 보존해야 합니다.
+서버는 http://127.0.0.1:8080 에서 실행됩니다. 기본 모드에서는 당일 실측값을 서버 인스턴스 디스크의 RocksDB에서 조회합니다.
+UTC 자정에 전날 초봉을 종목별로 압축해 PackStorage로 이관합니다. 접속 주소는 `MARKET_PACK_STORAGE_URL`로 설정합니다.
+재시작·재배포 시 `papertrading-server/var/candles/`와 `papertrading-server/var/journal/`을 보존하세요.
 설정, 복구 방식, 메시지 규격은 [서버 README](papertrading-server/README.md)에 정리했습니다.
 
 ## 클라이언트 실행

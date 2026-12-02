@@ -79,8 +79,8 @@ function RankingCard({ coins, section, currency }: {
   </section>;
 }
 
-export function TradingData({ coins, currency = 'KRW', live = false }: {
-  coins: readonly Coin[]; currency?: Currency; live?: boolean;
+export function TradingData({ coins, marketCount = coins.length, currency = 'KRW', live = false }: {
+  coins: readonly Coin[]; marketCount?: number; currency?: Currency; live?: boolean;
 }) {
   const gainers = coins.filter((coin) => coin.change > 0).length;
   const losers = coins.filter((coin) => coin.change < 0).length;
@@ -93,10 +93,11 @@ export function TradingData({ coins, currency = 'KRW', live = false }: {
       <span className="ranking-period"><Clock3 size={13} aria-hidden="true" /> 24시간 <i /> {currency} 표시</span>
     </div>
     <div className="market-breadth" aria-label="시장 현황">
-      <span>마켓 현황 <strong>{coins.length}<small>개 종목</small></strong></span>
+      <span>마켓 현황 <strong>{marketCount}<small>개 종목</small></strong></span>
       <span className="positive"><ArrowUpRight size={15} aria-hidden="true" /> 상승 <strong>{gainers}</strong></span>
       <span className="negative"><ArrowDownRight size={15} aria-hidden="true" /> 하락 <strong>{losers}</strong></span>
       <span>보합 <strong>{unchanged}</strong></span>
+      {marketCount > coins.length && <span>시세 대기 <strong>{marketCount - coins.length}</strong></span>}
       <span className="ranking-data-label">{live ? '바이낸스 현물' : '예시 데이터'}</span>
     </div>
     <div className="ranking-grid">

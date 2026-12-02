@@ -14,36 +14,34 @@ import java.time.ZoneOffset
 @Component
 class RecoveryJobs(
     private val properties: MarketProperties,
+    private val catalog: MarketCatalog,
     private val rest: ExchangeRest,
     private val store: CandleStore,
     private val journals: Journals,
     private val clock: Clock,
 ) {
-    private var symbolIndex = 0
-    private var daySymbolIndex = 0
     private val logger = LoggerFactory.getLogger(javaClass)
     @Volatile final var error: String? = null
         private set
 
-    @Scheduled(fixedDelay = 1000, initialDelay = 2000) fun recentCandles() = guarded {
-        val symbol = properties.symbols[Math.floorMod(symbolIndex++, properties.symbols.size)]
+    @Scheduled(fixedDelay = 100, initialDelay = 2000) fun recentCandles() = guarded {
+        val symbol = catalog.nextSymbol("recent") ?: return@guarded
         val end = clock.millis() / 1000 * 1000 - 2000
         val key = "recent:$symbol"
         val start = maxOf(store.cursor(key) ?: (end - 300_000),
-            historyCutoff(QuoteCurrency.USDT, clock.instant()) / 1000 * 1000)
+            if (properties.dailyArchive) Interval.DAY.start(clock.millis())
+            else historyCutoff(QuoteCurrency.USDT, clock.instant()) / 1000 * 1000)
         if (start >= end) return@guarded
         val pageEnd = minOf(end, start + 1_000_000)
-        val bars = rest.candles(symbol, start until pageEnd)
-        val records = bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) }
-        val cursor = bars.lastOrNull()?.time?.plus(1000) ?: pageEnd
-        append(records, Coverage(key, start, cursor, cursor))
+        recoverPage(symbol, key, start, pageEnd)
     }
 
     @Scheduled(fixedDelay = 1500, initialDelay = 1000) fun recentRates() = guarded {
         val end = clock.millis() / 1000 * 1000 - 3000
         val key = "fx:recent"
         val start = maxOf(store.cursor(key) ?: (end - 180_000),
-            historyCutoff(QuoteCurrency.KRW, clock.instant()) / 1000 * 1000 - 1000)
+            if (properties.dailyArchive) Interval.DAY.start(clock.millis()) - 1000
+            else historyCutoff(QuoteCurrency.KRW, clock.instant()) / 1000 * 1000 - 1000)
         if (start >= end) return@guarded
         val pageEnd = minOf(end, start + 180_000)
         val rows = rest.rates(pageEnd)
@@ -55,22 +53,33 @@ class RecoveryJobs(
     }
 
     @Scheduled(fixedDelay = 1000, initialDelay = 4000) fun todayCandles() = guarded {
-        val symbol = properties.symbols[Math.floorMod(daySymbolIndex++, properties.symbols.size)]
+        val symbol = catalog.nextSymbol("day") ?: return@guarded
         val today = LocalDate.now(clock)
         val key = "day:$symbol:$today"
         val start = store.cursor(key) ?: today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val end = minOf(start + 1_000_000, clock.millis() / 1000 * 1000 - 300_000)
         if (start >= end) return@guarded
-        val bars = rest.candles(symbol, start until end)
-        val cursor = bars.lastOrNull()?.time?.plus(1000) ?: end
-        append(bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) },
-            Coverage(key, start, cursor, cursor))
+        recoverPage(symbol, key, start, end)
+    }
+
+    private fun recoverPage(symbol: String, key: String, start: Long, end: Long) {
+        val missing = store.firstMissingSeconds(symbol, start, end)
+        if (missing == null) {
+            append(emptyList(), Coverage(key, start, end, end))
+            return
+        }
+        val bars = rest.candles(symbol, missing)
+        val records = bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) }
+        val cursor = bars.lastOrNull()?.time?.plus(1000) ?: (missing.last + 1)
+        append(records, Coverage(key, start, cursor, cursor))
     }
 
     @Scheduled(fixedDelay = 1000, initialDelay = 5000) fun historicalRates() = guarded {
-        val key = "fx:history"
+        val today = Interval.DAY.start(clock.millis())
+        val key = if (properties.dailyArchive) "fx:day:$today" else "fx:history"
         val before = store.cursor(key) ?: (clock.millis() / 1000 * 1000 - 3000)
-        val cutoff = historyCutoff(QuoteCurrency.KRW, clock.instant()) - 1000
+        val cutoff = if (properties.dailyArchive) today - 1000
+            else historyCutoff(QuoteCurrency.KRW, clock.instant()) - 1000
         if (before < cutoff) return@guarded
         val rows = rest.rates(before)
         check(rows.isNotEmpty()) { "업비트 과거 테더 가격을 아직 가져오지 못했습니다" }
@@ -86,7 +95,6 @@ class RecoveryJobs(
     private fun guarded(action: () -> Unit) {
         if (!properties.enabled || journals.history.pending() > properties.maxPendingRecords / 2) return
         try {
-            store.assertOwnership()
             action()
             error = null
         } catch (failure: Exception) {

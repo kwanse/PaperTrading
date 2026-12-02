@@ -84,6 +84,23 @@ class DurableJournal(
         acknowledged = sequence
     }
 
+    @Synchronized fun firstCandleDay(): Long? {
+        var oldest: Long? = null
+        database.newIterator().use { rows ->
+            rows.seek(key(acknowledged + 1))
+            while (rows.isValid && rows.key().firstOrNull() == 'q'.code.toByte()) {
+                val record = mapper.readValue(rows.value(), JournalRecord::class.java)
+                record.bar?.let { oldest = minOf(oldest ?: it.time, it.time) }
+                rows.next()
+            }
+            rows.status()
+        }
+        return oldest?.let(com.papertrading.market.Interval.DAY::start)
+    }
+
+    @Synchronized fun acknowledgedSequence(): Long = acknowledged
+    @Synchronized fun lastSequence(): Long = next - 1
+    @Synchronized fun acknowledgedThrough(sequence: Long): Boolean = acknowledged >= sequence
     @Synchronized fun pending(): Long = next - acknowledged - 1
     fun freeBytes(): Long = Files.getFileStore(directory).usableSpace
     private fun key(sequence: Long) = bytes("q%020d".format(sequence))

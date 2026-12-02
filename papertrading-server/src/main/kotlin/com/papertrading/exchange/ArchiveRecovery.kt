@@ -6,6 +6,7 @@ import com.papertrading.storage.CandleStore
 import com.papertrading.storage.Journals
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import java.net.URI
 import java.net.http.HttpClient
@@ -19,8 +20,12 @@ import java.util.HexFormat
 import java.util.zip.ZipInputStream
 
 @Component
+@ConditionalOnProperty(
+    name = ["market.daily-archive"], havingValue = "false",
+)
 class ArchiveRecovery(
     private val properties: MarketProperties,
+    private val catalog: MarketCatalog,
     private val client: HttpClient,
     private val rest: ExchangeRest,
     private val store: CandleStore,
@@ -28,18 +33,15 @@ class ArchiveRecovery(
     private val clock: Clock,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private var symbolIndex = 0
     @Volatile final var error: String? = null
         private set
 
     @Scheduled(fixedDelay = 5000, initialDelay = 10000) fun recover() {
         if (!properties.enabled || journals.history.pending() > properties.maxPendingRecords / 2) return
         try {
-            store.assertOwnership()
-            val symbol = properties.symbols[Math.floorMod(symbolIndex++, properties.symbols.size)]
+            val symbol = catalog.nextSymbol("archive") ?: return
             val earliest = earliest(symbol) ?: return
-            recoverDailyTail(symbol, earliest)
-            recoverMonth(symbol, earliest)
+            if (!recoverDailyTail(symbol, earliest)) recoverMonth(symbol, earliest)
             error = null
         } catch (failure: Exception) {
             error = failure.message
@@ -56,17 +58,18 @@ class ArchiveRecovery(
         return first.time
     }
 
-    private fun recoverDailyTail(symbol: String, earliest: Long) {
+    private fun recoverDailyTail(symbol: String, earliest: Long): Boolean {
         val today = LocalDate.now(clock)
         var date = today.minusDays(1)
         while (YearMonth.from(date) == YearMonth.from(today) && millis(date.plusDays(1)) > earliest) {
             val key = "daily:$symbol:$date"
             if (store.cursor(key) == null) {
-                importArchive(symbol, Archive("daily", date.toString(), key, millis(date), millis(date.plusDays(1))))
-                return
+                val archive = Archive("daily", date.toString(), key, millis(date), millis(date.plusDays(1)))
+                if (importArchive(symbol, archive)) return true
             }
             date = date.minusDays(1)
         }
+        return false
     }
 
     private fun recoverMonth(symbol: String, earliest: Long) {
@@ -80,17 +83,18 @@ class ArchiveRecovery(
         if (importArchive(symbol, Archive("monthly", month.toString(), key, start, end))) return
         // Missing monthly files never count as recovered. Try daily files for that
         // month, including the listing month, before advancing the monthly cursor.
+        var complete = true
         var date = month.atEndOfMonth()
         while (YearMonth.from(date) == month && millis(date.plusDays(1)) > earliest) {
             val dailyKey = "daily:$symbol:$date"
             if (store.cursor(dailyKey) == null) {
-                importArchive(symbol, Archive("daily", date.toString(), dailyKey,
-                    millis(date), millis(date.plusDays(1))))
-                return
+                val archive = Archive("daily", date.toString(), dailyKey, millis(date), millis(date.plusDays(1)))
+                if (importArchive(symbol, archive)) return
+                complete = false
             }
             date = date.minusDays(1)
         }
-        checkpoint(Coverage(key, start, end, start))
+        if (complete) checkpoint(Coverage(key, start, end, start))
     }
 
     private fun importArchive(symbol: String, archive: Archive): Boolean {
@@ -106,7 +110,7 @@ class ArchiveRecovery(
         try {
             download(url, file)
             check(digest(file) == expected) { "아카이브 SHA-256 검증 실패: $fileName" }
-            importRows(file, symbol)
+            importRows(file, symbol, "archive-offset:$symbol:${archive.date}")
             checkpoint(Coverage(archive.key, archive.start, archive.end, archive.start))
             return true
         } finally {
@@ -144,27 +148,30 @@ class ArchiveRecovery(
         return HexFormat.of().formatHex(digest.digest())
     }
 
-    private fun importRows(file: Path, symbol: String) {
-        val cutoff = historyCutoff(QuoteCurrency.USDT, clock.instant())
+    private fun importRows(file: Path, symbol: String, offsetKey: String) {
+        val cutoff = maxOf(historyCutoff(QuoteCurrency.USDT, clock.instant()), store.cursor(offsetKey) ?: 0)
         val pending = ArrayList<JournalRecord>(5000)
         ZipInputStream(Files.newInputStream(file)).use { zip ->
             val entry = zip.nextEntry
             check(entry != null && !entry.isDirectory && entry.name.endsWith(".csv"))
             zip.bufferedReader().lineSequence().filter { it.isNotBlank() }.forEach { line ->
+                val timestamp = line.substringBefore(',').toLongOrNull()
+                if (timestamp != null && epochMillis(timestamp) < cutoff) return@forEach
                 val bar = archiveBar(line)
                 if (bar != null && bar.time >= cutoff) pending += JournalRecord(
                     RecordKind.CANDLE, symbol, bar, Source.ARCHIVE, revision = 1,
                 )
-                if (pending.size == 5000) drain(pending)
+                if (pending.size == 5000) drain(pending, offsetKey)
             }
-            drain(pending)
+            drain(pending, offsetKey)
         }
     }
 
-    private fun drain(records: MutableList<JournalRecord>) {
+    private fun drain(records: MutableList<JournalRecord>, offsetKey: String) {
         if (records.isEmpty()) return
         while (journals.history.pending() > properties.maxPendingRecords / 2) Thread.sleep(250)
-        store.assertOwnership()
+        val end = records.last().bar!!.time + 1000
+        records += JournalRecord(RecordKind.COVERAGE, coverage = Coverage(offsetKey, end, end, end))
         journals.history.append(records)
         records.clear()
     }

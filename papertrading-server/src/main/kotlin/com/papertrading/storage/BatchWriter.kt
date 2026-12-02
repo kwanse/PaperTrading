@@ -1,120 +1,95 @@
 package com.papertrading.storage
 
+import com.papertrading.MarketProperties
 import com.papertrading.market.*
-import org.postgresql.PGConnection
-import org.springframework.jdbc.datasource.DataSourceUtils
 import org.springframework.stereotype.Component
-import java.io.StringReader
 import java.time.Clock
 import java.util.UUID
 
 @Component
-class BatchWriter(private val store: CandleStore, private val clock: Clock) {
-    fun flush(journal: DurableJournal): Int {
+class BatchWriter(
+    private val store: CandleStore,
+    private val clock: Clock,
+    private val properties: MarketProperties = MarketProperties(),
+) {
+    fun flush(journal: DurableJournal): Int = synchronized(journal.producer) {
         val entries = journal.read(5000)
-        if (entries.isEmpty()) return 0
-        commit(journal.producer, entries)
+        if (entries.isEmpty()) return@synchronized 0
+        commit(journal.producer, entries, journal.acknowledgedSequence())
         journal.acknowledge(entries.last().sequence)
-        return entries.size
+        entries.size
     }
 
-    fun commit(producer: UUID, entries: List<JournalEntry>) {
-        store.assertOwnership()
-        store.transactions.executeWithoutResult {
-            store.jdbc.update("INSERT INTO ingest_checkpoint VALUES (?,0) ON CONFLICT DO NOTHING", producer)
-            val checkpoint = store.jdbc.queryForObject(
-                "SELECT sequence FROM ingest_checkpoint WHERE producer=? FOR UPDATE", Long::class.java, producer,
-            )!!
-            val pending = entries.filter { it.sequence > checkpoint }
-            if (pending.isEmpty()) return@executeWithoutResult
-            require(pending.first().sequence == checkpoint + 1) { "수집 큐 시퀀스에 누락이 있습니다" }
-            require(pending.zipWithNext().all { (a, b) -> b.sequence == a.sequence + 1 })
+    fun commit(producer: UUID, entries: List<JournalEntry>, acknowledged: Long = 0) {
+        store.disk.update { tx ->
+            val key = "checkpoint/$producer"
+            val checkpoint = tx.get(key)?.text()?.toLong() ?: acknowledged
+            val pending = entries.dropWhile { it.sequence <= checkpoint }
+            if (pending.isEmpty()) return@update
+            require(pending.first().sequence == checkpoint + 1 &&
+                pending.zipWithNext().all { (a, b) -> b.sequence == a.sequence + 1 }) { "수집 큐 시퀀스 누락" }
+            val floor = if (properties.dailyArchive) store.localFrom(tx)
+                else historyCutoff(QuoteCurrency.USDT, clock.instant())
+            val changed = linkedSetOf<CandleObjectKey>()
             val records = pending.map { it.record }
-            writeCandles(records.filter { it.kind == RecordKind.CANDLE })
-            writeRates(records.filter { it.kind == RecordKind.FX })
-            records.filter { it.kind == RecordKind.COVERAGE }.forEach { writeCoverage(it.coverage!!) }
-            store.jdbc.update(
-                "UPDATE ingest_checkpoint SET sequence=? WHERE producer=?", pending.last().sequence, producer,
-            )
+            for (record in records.filter { it.kind == RecordKind.CANDLE }) {
+                recordCandle(tx, record, floor)?.let(changed::add)
+            }
+            for (objectKey in changed) {
+                val revision = "object/${stamp(objectKey.day)}/${objectKey.symbol}"
+                val previous = tx.get(revision)?.text()?.toLong() ?: 0
+                tx.put(revision, (previous + 1).toString().bytes())
+            }
+            updateFx(tx, records, maxOf(floor, historyCutoff(QuoteCurrency.KRW, clock.instant())))
+            if (tx.get("meta/disk-in-use") == null) tx.put("meta/disk-in-use", "1".bytes())
+            tx.put(key, pending.last().sequence.toString().bytes())
         }
     }
 
-    private fun writeCandles(records: List<JournalRecord>) {
-        if (records.isEmpty()) return
-        store.jdbc.execute(
-            """CREATE TEMP TABLE candle_stage
-                (symbol text,open_time bigint,open numeric,high numeric,low numeric,close numeric,
-                volume numeric,quote_volume numeric,source_rank int,revision bigint) ON COMMIT DROP""",
-        )
-        val csv = records.joinToString("\n", postfix = "\n") { record ->
-            val bar = record.bar!!
-            require(record.symbol.matches(Regex("[A-Z0-9]+")))
-            listOf(record.symbol, bar.time, bar.open, bar.high, bar.low, bar.close,
-                bar.volume, bar.quoteVolume, record.source.rank, record.revision).joinToString(",")
+    private fun recordCandle(tx: DiskUpdate, record: JournalRecord, floor: Long): CandleObjectKey? {
+        require(record.symbol.endsWith("USDT") && '/' !in record.symbol) { "잘못된 수집 종목" }
+        val bar = requireNotNull(record.bar)
+        if (bar.time < floor || !store.writeRaw(tx, record)) return null
+        val start = Interval.FIFTEEN_MINUTES.start(bar.time)
+        val key = CandleKey(record.symbol, QuoteCurrency.USDT, Interval.FIFTEEN_MINUTES)
+        tx.put("members/${stamp(start)}/${key.symbol}", byteArrayOf())
+        enqueue(tx, DirtyBucket(key, start))
+        if (bar.time >= historyCutoff(QuoteCurrency.KRW, clock.instant())) {
+            enqueue(tx, DirtyBucket(key.copy(currency = QuoteCurrency.KRW, interval = Interval.SECOND), start))
         }
-        val connection = DataSourceUtils.getConnection(store.jdbc.dataSource!!)
-        connection.unwrap(PGConnection::class.java).copyAPI.copyIn(
-            "COPY candle_stage FROM STDIN WITH (FORMAT csv)", StringReader(csv),
-        )
-        store.jdbc.update(
-            """INSERT INTO candle
-                (symbol,currency,interval,open_time,open,high,low,close,volume,quote_volume,source_rank,revision)
-                SELECT DISTINCT ON (symbol,open_time) symbol,'USDT','1s',open_time,open,high,low,close,
-                volume,quote_volume,source_rank,revision FROM candle_stage WHERE open_time>=?
-                ORDER BY symbol,open_time,source_rank DESC,revision DESC
-                ON CONFLICT (symbol,currency,interval,open_time) DO UPDATE SET
-                open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,
-                volume=EXCLUDED.volume,quote_volume=EXCLUDED.quote_volume,
-                source_rank=EXCLUDED.source_rank,revision=EXCLUDED.revision
-                WHERE (EXCLUDED.source_rank,EXCLUDED.revision)>(candle.source_rank,candle.revision)""",
-            historyCutoff(QuoteCurrency.USDT, clock.instant()),
-        )
-        store.jdbc.update(
-            """INSERT INTO dirty_bucket SELECT DISTINCT symbol,'USDT','15m',open_time/900000*900000
-                FROM candle_stage WHERE open_time>=? ON CONFLICT DO NOTHING""",
-            historyCutoff(QuoteCurrency.USDT, clock.instant()),
-        )
-        store.jdbc.update(
-            """INSERT INTO dirty_bucket SELECT DISTINCT symbol,'KRW','1s',open_time/900000*900000
-                FROM candle_stage WHERE open_time>=? ON CONFLICT DO NOTHING""",
-            historyCutoff(QuoteCurrency.KRW, clock.instant()),
-        )
+        return CandleObjectKey(key.symbol, Interval.DAY.start(bar.time))
     }
 
-    private fun writeRates(records: List<JournalRecord>) {
-        if (records.isEmpty()) return
-        store.jdbc.batchUpdate(
-            """INSERT INTO fx_rate VALUES (?,?,?,?) ON CONFLICT (open_time) DO UPDATE SET
-                close=EXCLUDED.close,source_rank=EXCLUDED.source_rank,revision=EXCLUDED.revision
-                WHERE (EXCLUDED.source_rank,EXCLUDED.revision)>(fx_rate.source_rank,fx_rate.revision)""",
-            records.map { arrayOf<Any>(it.time, it.rate!!, it.source.rank, it.revision) },
-        )
-        val last = records.maxOf { it.time }
-        val next = store.jdbc.query(
-            "SELECT open_time FROM fx_rate WHERE open_time>? ORDER BY open_time LIMIT 1",
-            { row, _ -> row.getLong(1) }, last,
-        ).firstOrNull() ?: (clock.millis() / 1000 * 1000)
-        store.enqueueConversion(records.minOf { it.time } + 1000, next + 1000)
+    private fun updateFx(tx: DiskUpdate, records: List<JournalRecord>, floor: Long) {
+        val changes = records.filter { it.kind == RecordKind.FX && LocalFxRates.put(tx, it) }
+        if (changes.isNotEmpty()) {
+            val last = changes.maxOf { it.time }
+            val end = LocalFxRates.nextRate(tx, last) ?: clock.millis()
+            enqueueFx(tx, maxOf(changes.minOf { it.time } + 1000, floor), end + 1)
+        }
+        for (record in records.filter { it.kind == RecordKind.COVERAGE }) {
+            val coverage = requireNotNull(record.coverage)
+            tx.put("cursor/${coverage.key}", coverage.cursor.toString().bytes())
+            if (coverage.key.startsWith("fx:")) {
+                LocalFxRates.cover(tx, coverage)?.let { changed ->
+                    enqueueFx(tx, maxOf(changed.first, floor), changed.last + 1)
+                }
+            }
+        }
     }
 
-    private fun writeCoverage(coverage: Coverage) {
-        store.jdbc.update(
-            "INSERT INTO recovery_cursor VALUES (?,?) ON CONFLICT (key) DO UPDATE SET position=EXCLUDED.position",
-            coverage.key, coverage.cursor,
-        )
-        if (!coverage.key.startsWith("fx:")) return
-        // A single batch writer owns FX coverage. Merge touching ranges so a previous
-        // close can only be carried through time that was verified with REST.
-        val bounds = store.jdbc.queryForMap(
-            """SELECT LEAST(?,COALESCE(min(start_time),?)) AS start,
-                GREATEST(?,COALESCE(max(end_time),?)) AS finish FROM fx_coverage
-                WHERE start_time<=? AND end_time>=?""",
-            coverage.start, coverage.start, coverage.end, coverage.end, coverage.end, coverage.start,
-        )
-        val start = (bounds["start"] as Number).toLong()
-        val end = (bounds["finish"] as Number).toLong()
-        store.jdbc.update("DELETE FROM fx_coverage WHERE start_time<=? AND end_time>=?", end, start)
-        store.jdbc.update("INSERT INTO fx_coverage VALUES (?,?)", start, end)
-        store.enqueueConversion(coverage.start, coverage.end + 1000)
+    private fun enqueueFx(tx: DiskUpdate, start: Long, end: Long) {
+        if (start >= end) return
+        val interval = Interval.FIFTEEN_MINUTES
+        for (bucket in interval.start(start) until end step interval.seconds * 1000) {
+            tx.put("work/${stamp(bucket)}/0/fx", byteArrayOf())
+        }
     }
 }
+
+internal fun enqueue(tx: DiskUpdate, bucket: DirtyBucket) {
+    tx.put(workKey(bucket.key, bucket.start), byteArrayOf())
+}
+
+internal fun workKey(key: CandleKey, start: Long): String =
+    "work/${stamp(start)}/${key.interval.ordinal + 1}/${key.interval.code}/${key.currency}/${key.symbol}"

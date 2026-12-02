@@ -1,9 +1,9 @@
 import { Search, Star } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import type { Coin } from '../features/market/market';
+import type { MarketAsset } from '../features/market/market';
 import { formatPercent } from './format';
 
-export function CoinIcon({ coin, small = false }: { coin: Coin; small?: boolean }) {
+export function CoinIcon({ coin, small = false }: { coin: MarketAsset; small?: boolean }) {
   return (
     <span className={`coin-icon ${small ? 'small' : ''}`}
       style={{ '--coin-color': coin.color } as CSSProperties} aria-hidden="true">
@@ -12,9 +12,9 @@ export function CoinIcon({ coin, small = false }: { coin: Coin; small?: boolean 
   );
 }
 
-export function CoinIdentity({ coin }: { coin: Coin }) {
+export function CoinIdentity({ coin, quote = 'KRW' }: { coin: MarketAsset; quote?: string }) {
   return <div className="coin-identity"><CoinIcon coin={coin} />
-    <div><strong>{coin.name}</strong><span>{coin.symbol}<i>/ KRW</i></span></div>
+    <div><strong>{coin.name}</strong><span>{coin.symbol}<i>/ {quote}</i></span></div>
   </div>;
 }
 
