@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = [
     "market.enabled=false", "market.symbols=BTCUSDT,ETHUSDT", "market.daily-archive=false",
+    "spring.flyway.enabled=false",
 ])
 @DirtiesContext
 class MarketSocketTest {

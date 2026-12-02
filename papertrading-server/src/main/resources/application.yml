@@ -1,8 +1,24 @@
 server:
   port: ${PORT:8080}
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        same-site: lax
 spring:
   application:
     name: papertrading-server
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/papertrading}
+    username: ${DATABASE_USER:papertrading}
+    password: ${DATABASE_PASSWORD:papertrading}
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 3000
+  flyway:
+    # Existing member databases may already have V5–V7 without the candle migrations V3 and V4.
+    out-of-order: true
   jackson:
     serialization:
       write-dates-as-timestamps: false

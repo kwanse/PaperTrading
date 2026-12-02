@@ -17,7 +17,7 @@ import java.nio.file.Path
 import java.time.Clock
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["market.enabled=false", "market.symbols=BTCUSDT",
+    properties = ["market.enabled=false", "market.symbols=BTCUSDT", "spring.flyway.enabled=false",
         "spring.datasource.url=jdbc:postgresql://127.0.0.1:1/unreachable"])
 @DirtiesContext
 class CandleHistoryApiTest {

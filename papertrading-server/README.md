@@ -5,9 +5,10 @@ Kotlin 2.1 / Spring Boot 3.5 / JDK 21 기반 시세 서버입니다.
 
 ## 실행
 
-저장소 루트에서 JDK 21로 서버를 실행합니다. 시세 저장에는 서버 인스턴스의 디스크를 사용합니다.
+저장소 루트에서 회원 데이터용 PostgreSQL을 시작한 뒤 JDK 21로 서버를 실행합니다. 당일 시세는 인스턴스 디스크에 저장합니다.
 
 ```sh
+docker compose up -d --wait postgres
 cd papertrading-server
 ./gradlew bootRun
 ```
@@ -160,7 +161,7 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 # 컴파일과 패키징만 수행
 ./gradlew compileKotlin compileTestKotlin bootJar -x test
 
-# 사용자가 테스트 실행을 선택할 때. 이전 PostgreSQL 볼륨 읽기 테스트에만 Docker가 필요합니다.
+# PostgreSQL 통합 테스트에는 Docker가 필요합니다.
 ./gradlew test
 ```
 

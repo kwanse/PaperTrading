@@ -1,0 +1,106 @@
+.member-link {
+  display: block;
+  max-width: clamp(65px, 20vw, 150px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.member-card {
+  display: grid;
+  gap: 22px;
+  width: min(100%, 400px);
+  margin: clamp(24px, 8vh, 80px) auto;
+  padding: clamp(20px, 5vw, 32px);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.member-card h1 {
+  font-size: 24px;
+}
+
+.member-form, .member-form label {
+  display: grid;
+  gap: 8px;
+}
+
+.member-form {
+  gap: 16px;
+}
+
+.member-form label, .member-card p {
+  font-size: 14px;
+}
+
+.member-identity {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+
+.member-identity dt {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.member-identity dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-identity div:first-child dd {
+  color: var(--accent);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.nickname-editor summary {
+  cursor: pointer;
+}
+
+.nickname-editor[open] summary {
+  margin-bottom: 14px;
+}
+
+.member-form input {
+  width: 100%;
+  padding: 11px 12px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.member-form small {
+  margin-top: -10px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.member-card [role="alert"] {
+  color: var(--negative);
+}
+
+.member-card [role="status"] {
+  color: var(--accent);
+}
+
+.member-secondary {
+  justify-self: center;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.withdraw-button {
+  padding: 10px 17px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: var(--negative);
+  font-size: 14px;
+}
