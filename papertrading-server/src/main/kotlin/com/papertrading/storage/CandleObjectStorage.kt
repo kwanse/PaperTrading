@@ -1,39 +1,57 @@
 package com.papertrading.storage
 
-import com.papertrading.market.Bar
-import com.papertrading.market.CandleQuery
+import com.papertrading.MarketProperties
 import org.springframework.stereotype.Component
-import java.math.BigDecimal
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 
 data class CandleObjectKey(val symbol: String, val day: Long)
+data class CandlePack(val key: CandleObjectKey, val checksum: String)
 
 interface CandleObjectStorage {
     /** A successful PUT returns the SHA-256 of the bytes received at this key. */
     fun put(key: CandleObjectKey, bytes: ByteArray): String
-    fun page(query: CandleQuery, cutoff: Long): List<Bar>
+    fun read(pack: CandlePack): ByteArray?
 }
 
 internal fun sha256(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 @Component
-class MockCandleObjectStorage : CandleObjectStorage {
-    override fun put(key: CandleObjectKey, bytes: ByteArray): String = sha256(bytes)
+class PackCandleObjectStorage(properties: MarketProperties, private val http: HttpClient) : CandleObjectStorage {
+    private val baseUrl = properties.packStorageUrl.trimEnd('/')
 
-    override fun page(query: CandleQuery, cutoff: Long): List<Bar> {
-        if (query.before <= cutoff) return emptyList()
-        val interval = query.key.interval
-        var time = interval.start(query.before - 1)
-        val result = ArrayList<Bar>(query.limit)
-        while (time >= cutoff && result.size < query.limit) {
-            result += sample.copy(time = time, samples = interval.seconds)
-            time -= interval.seconds * 1000
-        }
-        return result.asReversed()
+    override fun put(key: CandleObjectKey, bytes: ByteArray): String {
+        val pack = CandlePack(key, sha256(bytes))
+        val upload = request(pack).header("Content-Type", "application/octet-stream")
+            .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build()
+        val status = http.send(upload, HttpResponse.BodyHandlers.discarding()).statusCode()
+        if (status != 201 && status != 204) throw IOException("PackStorage PUT ${key.symbol}: HTTP $status")
+        if (read(pack) == null) throw IOException("PackStorage 업로드 확인 실패: $key")
+        return pack.checksum
     }
 
-    private val sample = Bar(0, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE,
-        BigDecimal.ZERO, BigDecimal.ZERO)
+    override fun read(pack: CandlePack): ByteArray? {
+        val response = http.send(request(pack).GET().build(), HttpResponse.BodyHandlers.ofByteArray())
+        return when (val status = response.statusCode()) {
+            200 -> response.body().also {
+                if (sha256(it) != pack.checksum) throw IOException("PackStorage 체크섬 불일치: ${pack.key}")
+            }
+            404 -> null
+            else -> throw IOException("PackStorage GET ${pack.key}: HTTP $status")
+        }
+    }
+
+    private fun request(pack: CandlePack): HttpRequest.Builder {
+        val name = "candles/${pack.key.symbol}/${pack.key.day}/${pack.checksum}"
+        val key = URLEncoder.encode(name, Charsets.UTF_8)
+        return HttpRequest.newBuilder(URI.create("$baseUrl/v1/blocks/0?key=$key")).timeout(Duration.ofSeconds(3))
+    }
 }

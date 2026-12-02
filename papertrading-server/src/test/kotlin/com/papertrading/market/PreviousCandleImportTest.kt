@@ -40,7 +40,7 @@ class PreviousCandleImportTest {
         val props = MarketProperties(candlePath = directory.toString(), previousCandleUrl = postgres.jdbcUrl,
             previousCandleUser = "candle_reader", previousCandlePassword = "fixture")
         val key = CandleKey("BTCUSDT", QuoteCurrency.USDT, Interval.SECOND)
-        val archive = MockCandleObjectStorage()
+        val archive = MemoryCandlePacks()
         val mapper = jacksonObjectMapper()
         CandleStore(props, mapper, clock).use { store ->
             assertThat(store.between(key, yesterday, today).single().close.toInt()).isEqualTo(75)

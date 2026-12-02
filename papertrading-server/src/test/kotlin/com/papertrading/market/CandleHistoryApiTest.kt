@@ -46,9 +46,9 @@ class CandleHistoryApiTest {
         val url = "/api/markets/BTCUSDT/candles?interval=1s&before=${day + 1}&limit=2"
         val response = http.getForObject(url, JsonNode::class.java)!!
         val candles = response["candles"]
-        assertThat(candles.map { it["time"].asLong() }).containsExactly(day - 1000, day)
-        assertThat(candles.map { it["close"].asInt() }).containsExactly(1, 42)
-        assertThat(response["before"].asLong()).isEqualTo(day - 1000)
-        assertThat(queries.snapshot(key).candles.takeLast(2).map { it.close.toInt() }).containsExactly(1, 42)
+        assertThat(candles.map { it["time"].asLong() }).containsExactly(day)
+        assertThat(candles.map { it["close"].asInt() }).containsExactly(42)
+        assertThat(response["before"].isNull).isTrue()
+        assertThat(queries.snapshot(key).candles.map { it.close.toInt() }).containsExactly(42)
     }
 }

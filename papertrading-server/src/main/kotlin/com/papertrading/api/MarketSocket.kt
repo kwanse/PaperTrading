@@ -12,6 +12,7 @@ import org.springframework.web.socket.config.annotation.*
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator
 import org.springframework.web.socket.handler.TextWebSocketHandler
 import java.math.BigDecimal
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ArrayBlockingQueue
@@ -25,6 +26,7 @@ class MarketSocket(
     private val queries: MarketQueries,
     private val mapper: ObjectMapper,
     private val live: LiveMarket,
+    private val clock: Clock,
 ) : TextWebSocketHandler() {
     private class Client(val session: WebSocketSession) {
         @Volatile var subscription: Subscription? = null
@@ -34,6 +36,7 @@ class MarketSocket(
         var lastTrade: Trade? = null
         var rate: Rate? = null
         var sequence = 0L
+        var candleDay: Long? = null
         val opened = System.nanoTime()
     }
     private val clients = ConcurrentHashMap<String, Client>()
@@ -101,9 +104,12 @@ class MarketSocket(
         val rate = live.rate()
         val captured = queries.captureSnapshot(key, rate)
         val advance = change.advance
+        val day = Interval.DAY.start(clock.millis())
         return { client ->
-            if (initial || advance == null || !sendTrade(client, key, advance, rate)) {
-                sendDetail(client, captured.value, initial)
+            val reset = initial || client.candleDay != day
+            if (reset || advance == null || !sendTrade(client, key, advance, rate)) {
+                sendDetail(client, captured.value, reset)
+                client.candleDay = day
             }
         }
     }

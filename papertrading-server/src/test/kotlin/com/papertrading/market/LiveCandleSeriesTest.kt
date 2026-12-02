@@ -26,8 +26,8 @@ class LiveCandleSeriesTest {
         val props = MarketProperties(candlePath = directory.toString(), dailyArchive = false)
         val clock = Clock.fixed(Instant.ofEpochMilli(time), ZoneOffset.UTC)
         CandleStore(props, jacksonObjectMapper(), clock).use { store ->
-            val history = CandleHistory(store, MockCandleObjectStorage(), props, clock)
-            test(LiveCandleSeries(store, history, market, clock), store)
+            val history = CandleHistory(store, MemoryCandlePacks(), props, clock)
+            test(LiveCandleSeries(history, market, clock), store)
         }
     }
 

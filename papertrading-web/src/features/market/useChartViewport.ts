@@ -46,7 +46,7 @@ export function useChartViewport(candles: Candle[], options: {
 
   function panTo(target: number) {
     if (target < bounds.minimum && scale.end === bounds.minimum) options.onLoadEarlier?.();
-    setEnd(clampEnd(target));
+    if (clampEnd(target) !== scale.end) setEnd(clampEnd(target));
   }
 
   function pan(direction: -1 | 1) {

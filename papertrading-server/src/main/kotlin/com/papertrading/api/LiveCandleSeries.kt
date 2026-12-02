@@ -3,19 +3,17 @@ package com.papertrading.api
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.papertrading.market.*
 import com.papertrading.storage.CandleHistory
-import com.papertrading.storage.CandleStore
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 
 internal class LiveCandleSeries(
-    private val store: CandleStore,
     private val history: CandleHistory,
     private val live: LiveMarket,
     private val clock: Clock,
 ) {
     // Cache disk reads only. Trades received between two publishes must appear in the next frame.
-    private val pages = diskCache().build<CandleKey, List<Bar>>()
+    private val pages = diskCache().build<DirtyBucket, List<Bar>>()
     private val buckets = diskCache().build<DirtyBucket, List<Bar>>()
 
     private fun diskCache() = Caffeine.newBuilder().maximumSize(512).expireAfterWrite(Duration.ofMillis(750))
@@ -26,11 +24,12 @@ internal class LiveCandleSeries(
     }
 
     fun recent(key: CandleKey, seconds: List<Bar>, rate: Rate?, now: Instant = clock.instant()): List<Bar> {
-        val page = pages.get(key) { history.page(CandleQuery(it, now.toEpochMilli() + 1)) }
+        val liveFrom = history.liveFrom(now.toEpochMilli())
+        val page = pages.get(DirtyBucket(key, liveFrom)) { history.livePage(CandleQuery(key, now.toEpochMilli() + 1)) }
         val cutoff = historyCutoff(key.currency, now)
         val visibleFrom = if (page.size == 300) maxOf(page.first().time, cutoff) else cutoff
         val tail = if (key.interval == Interval.SECOND) seconds.takeLast(300) else seconds
-        var updates = tail.filter { key.interval.start(it.time) >= visibleFrom }
+        var updates = tail.filter { it.time >= liveFrom && key.interval.start(it.time) >= visibleFrom }
         if (key.currency == QuoteCurrency.KRW) {
             val currentSecond = Interval.SECOND.start(now.toEpochMilli())
             updates = updates.mapNotNull { convertSecond(it, currentSecond, rate) }
@@ -58,7 +57,7 @@ internal class LiveCandleSeries(
         val child = key.copy(interval = key.interval.child())
         return starts.mapNotNull { start ->
             val stored = buckets.get(DirtyBucket(child, start)) {
-                store.between(child, start, start + key.interval.seconds * 1000)
+                history.children(child, start, start + key.interval.seconds * 1000)
             }
             aggregate(merge(child.interval, stored, byStart[start].orEmpty()), key.interval)
         }

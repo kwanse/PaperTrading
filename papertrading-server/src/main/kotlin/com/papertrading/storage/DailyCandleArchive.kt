@@ -36,6 +36,6 @@ class DailyCandleArchive(
         val bytes = store.encode(item.key)
         val receipt = objects.put(item.key, bytes)
         check(receipt == sha256(bytes)) { "캔들 업로드 체크섬 불일치: ${item.key}" }
-        store.confirm(item)
+        store.confirm(item, receipt)
     }
 }

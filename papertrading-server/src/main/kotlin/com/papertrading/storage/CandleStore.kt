@@ -122,15 +122,26 @@ class CandleStore(
         return view.entries(prefix).mapNotNull {
             val symbol = it.key.removePrefix(prefix)
             val revision = it.value.text().toLong()
-            if (view.get("receipt/${stamp(day)}/$symbol")?.text()?.toLong() == revision) null
+            if (view.get("pack-receipt/${stamp(day)}/$symbol")?.text()?.toLong() == revision) null
             else PendingObject(CandleObjectKey(symbol, day), revision)
         }
     }
 
-    internal fun confirm(item: PendingObject) = disk.update { tx ->
+    internal fun confirm(item: PendingObject, checksum: String) = disk.update { tx ->
         val suffix = "${stamp(item.key.day)}/${item.key.symbol}"
         if (tx.get("object/$suffix")?.text()?.toLong() == item.revision) {
-            tx.put("receipt/$suffix", item.revision.toString().bytes())
+            tx.put("pack-receipt/$suffix", item.revision.toString().bytes())
+            tx.put("pack/${item.key.symbol}/${stamp(item.key.day)}", checksum.bytes())
+        }
+    }
+
+    internal fun packs(view: DiskView, symbol: String, from: Long, before: Long): List<CandlePack> {
+        val published = minOf(localFrom(view), before)
+        if (published <= from) return emptyList()
+        val prefix = "pack/$symbol/"
+        return view.scan(prefix + stamp(from), prefix + stamp(published), reverse = true) { rows ->
+            rows.map { CandlePack(CandleObjectKey(symbol, it.key.removePrefix(prefix).toLong()), it.value.text()) }
+                .toList()
         }
     }
 
@@ -154,7 +165,7 @@ class CandleStore(
                 }
             }
             if (busy) return false
-            val ranges = listOf("object", "receipt", "members").map {
+            val ranges = listOf("object", "receipt", "pack-receipt", "members").map {
                 "$it/${stamp(day)}" to "$it/${stamp(end)}"
             }.toMutableList()
             for (currency in QuoteCurrency.entries) {

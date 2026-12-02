@@ -66,7 +66,8 @@ function MarketDetail({ coin, currency }: { coin: MarketAsset; currency: Currenc
       </div>
       <PriceChart key={`${interval}-${chartPage}`} coin={coin} candles={bars}
         interval={interval} onIntervalChange={setInterval} currency={currency}
-        onLoadEarlier={before && !feed.loading ? () => feed.loadOlder(before) : undefined}
+        onLoadEarlier={before && before !== feed.exhaustedBefore && !feed.loading
+          ? () => feed.loadOlder(before) : undefined}
         currentPrice={feed.history ? undefined : currentPrice?.price ?? null} />
       {feed.historyError && <p className="market-footnote negative" role="alert">{feed.historyError}</p>}
       {incomplete && <p className="market-footnote">진행 중이거나 일부 구간을 복구 중인 봉이 포함되어 있습니다.</p>}

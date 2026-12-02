@@ -1,7 +1,6 @@
 package com.papertrading.market
 
 import com.papertrading.storage.DailyCandleCodec
-import com.papertrading.storage.MockCandleObjectStorage
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -24,15 +23,5 @@ class DailyCandleCodecTest {
             .isInstanceOf(Exception::class.java)
         assertThatThrownBy { DailyCandleCodec.encode(day, sequenceOf(second, first)) }
             .isInstanceOf(IllegalArgumentException::class.java)
-    }
-
-    @Test fun `fixture respects exclusive cursor weekly alignment cutoff and page bound`() {
-        val key = CandleKey("BTCUSDT", QuoteCurrency.KRW, Interval.WEEK)
-        val week = Interval.WEEK.start(day)
-        val query = CandleQuery(key, week + 1, 2)
-        val cutoff = week - Interval.WEEK.seconds * 1000 + 1
-        val storage = MockCandleObjectStorage()
-        assertThat(storage.page(query, cutoff).map { it.time }).containsExactly(week)
-        assertThat(storage.page(query.copy(before = week), cutoff)).isEmpty()
     }
 }

@@ -22,6 +22,13 @@ test('out of order delivery is sorted and the live window stays bounded', () => 
   assert.equal(merged.at(-1)?.time, 300000);
 });
 
+test('loading sparse history keeps the latest revision received while the request was in flight', () => {
+  const live = [bar(8000, 3), bar(9000)];
+  const page = [bar(1000), bar(8000)];
+  assert.deepEqual(mergeCandles(page, live), [bar(1000), ...live]);
+  assert.deepEqual(mergeCandles([], live), live);
+});
+
 test('late messages from a previous currency or interval are rejected', () => {
   const frame = { symbol: 'BTCUSDT', currency: 'KRW', interval: '1s' } as MarketFrame;
   assert.equal(matchesSelection(frame, { symbol: 'BTCUSDT', currency: 'USDT', interval: '1s' }), false);

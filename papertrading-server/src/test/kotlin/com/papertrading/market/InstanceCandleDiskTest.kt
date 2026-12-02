@@ -45,7 +45,7 @@ class InstanceCandleDiskTest {
         }
         CandleStore(props, mapper, clock).use { reopened ->
             val restored = mutableMapOf<String, Int>()
-            val mock = MockCandleObjectStorage()
+            val mock = MemoryCandlePacks()
             val transport = object : CandleObjectStorage by mock {
                 override fun put(key: CandleObjectKey, bytes: ByteArray): String {
                     DailyCandleCodec.decode(key.day, bytes) { row ->

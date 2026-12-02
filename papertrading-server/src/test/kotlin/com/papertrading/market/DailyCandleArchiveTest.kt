@@ -5,7 +5,6 @@ import com.papertrading.storage.*
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
-import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -23,7 +22,7 @@ class DailyCandleArchiveTest {
         val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
         var store = CandleStore(props, mapper, oldClock)
         try {
-            val mock = MockCandleObjectStorage()
+            val mock = MemoryCandlePacks()
             var history = CandleHistory(store, mock, props, newClock)
             val past = CandleQuery(CandleKey("BTCUSDT", QuoteCurrency.USDT, Interval.SECOND), midnight, 1)
             val today = past.copy(before = midnight + 1000, limit = 2)
@@ -43,7 +42,7 @@ class DailyCandleArchiveTest {
             val transport = object : CandleObjectStorage by mock {
                 override fun put(key: CandleObjectKey, bytes: ByteArray): String {
                     assertThat(key.day).isEqualTo(day)
-                    assertThat(history.page(past).single().close).isGreaterThan(1.toBigDecimal())
+                    assertThat(history.page(past)).isEmpty()
                     DailyCandleCodec.decode(day, bytes) { received += key.symbol to it.close.intValueExact() }
                     if (key.symbol == "ETHUSDT" && interrupt) return "incomplete"
                     return mock.put(key, bytes)
@@ -51,18 +50,18 @@ class DailyCandleArchiveTest {
             }
             val archive = DailyCandleArchive(store, transport, props, newClock) {}
             assertThatThrownBy { archive.run {} }.hasMessageContaining("체크섬")
-            assertThat(history.page(past).single().close).isEqualByComparingTo("90")
+            assertThat(history.page(past)).isEmpty()
             store.close()
             store = CandleStore(props, mapper, newClock)
             history = CandleHistory(store, mock, props, newClock)
-            assertThat(history.page(past).single().close).isEqualByComparingTo("90")
+            assertThat(history.page(past)).isEmpty()
             interrupt = false
             val resumed = DailyCandleArchive(store, transport, props, newClock) {}
             assertThat(resumed.run {}).isFalse() // Aggregation still owns the local rows.
             assertThat(received).containsExactly("BTCUSDT" to 90, "ETHUSDT" to 80, "ETHUSDT" to 80)
             val mixed = history.page(today)
             assertThat(mixed.map { it.time }).containsExactly(midnight - 1000, midnight)
-            assertThat(mixed.map { it.close.toInt() }).containsExactly(1, 100)
+            assertThat(mixed.map { it.close.toInt() }).containsExactly(90, 100)
 
             val materializer = Materializer(store, newClock)
             while (materializer.next()) { }
@@ -70,8 +69,7 @@ class DailyCandleArchiveTest {
             assertThat(store.between(past.key, day, midnight)).isEmpty()
             assertThat(store.between(past.key, midnight, midnight + 1000)).hasSize(1)
             assertThat(received).hasSize(3)
-            assertThat(history.page(past.copy(before = midnight - 1000)).single().time)
-                .isEqualTo(midnight - 2000)
+            assertThat(history.page(past.copy(before = midnight - 1000))).isEmpty()
 
             // Replay a correction while the next day's first upload is in flight.
             val nextClock = Clock.offset(newClock, java.time.Duration.ofDays(1))

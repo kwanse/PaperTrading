@@ -5,7 +5,6 @@ import com.papertrading.MarketProperties
 import com.papertrading.market.*
 import com.papertrading.storage.CandleDayPublished
 import com.papertrading.storage.CandleHistory
-import com.papertrading.storage.CandleStore
 import com.papertrading.storage.Journals
 import com.papertrading.storage.StorageJobs
 import org.springframework.context.event.EventListener
@@ -42,14 +41,13 @@ data class CandlePage(val candles: List<Bar>, val before: Long?, val cutoff: Lon
 class MarketQueries(
     private val properties: MarketProperties,
     private val catalog: MarketCatalog,
-    store: CandleStore,
     private val history: CandleHistory,
     private val live: LiveMarket,
     private val journals: Journals,
     private val storage: StorageJobs,
     private val clock: Clock,
 ) {
-    private val candles = LiveCandleSeries(store, history, live, clock)
+    private val candles = LiveCandleSeries(history, live, clock)
 
     @EventListener(CandleDayPublished::class)
     fun invalidateRecentCandles() = candles.invalidate()

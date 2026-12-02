@@ -29,6 +29,7 @@ data class MarketProperties(
     val candlePath: String = "./var/candles",
     val journalPath: String = "./var/journal",
     val dailyArchive: Boolean = true,
+    val packStorageUrl: String = "http://127.0.0.1:8081",
     val archivePath: String = "./var/archives",
     val maxPendingRecords: Long = 100_000,
     val minFreeDiskBytes: Long = 2L * 1024 * 1024 * 1024,

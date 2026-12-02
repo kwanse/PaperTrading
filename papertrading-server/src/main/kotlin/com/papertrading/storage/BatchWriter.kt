@@ -88,7 +88,8 @@ class BatchWriter(
 }
 
 internal fun enqueue(tx: DiskUpdate, bucket: DirtyBucket) {
-    val key = bucket.key
-    val priority = key.interval.ordinal + 1
-    tx.put("work/${stamp(bucket.start)}/$priority/${key.interval.code}/${key.currency}/${key.symbol}", byteArrayOf())
+    tx.put(workKey(bucket.key, bucket.start), byteArrayOf())
 }
+
+internal fun workKey(key: CandleKey, start: Long): String =
+    "work/${stamp(start)}/${key.interval.ordinal + 1}/${key.interval.code}/${key.currency}/${key.symbol}"
