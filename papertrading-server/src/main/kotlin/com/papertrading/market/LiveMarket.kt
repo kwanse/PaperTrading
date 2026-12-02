@@ -88,6 +88,8 @@ class SymbolState {
 class LiveMarket {
     private val symbols = ConcurrentHashMap<String, SymbolState>()
     private val rates = TreeMap<Long, Rate>()
+    @Volatile private var fxBook: Book? = null
+    @Volatile var heldSymbols: Set<String> = emptySet()
     private val detailClients = ConcurrentHashMap<String, String>()
     @Volatile var binanceConnected = false
     @Volatile var upbitConnected = false
@@ -95,9 +97,18 @@ class LiveMarket {
 
     fun symbol(symbol: String): SymbolState = symbols.computeIfAbsent(symbol) { SymbolState() }
     @Synchronized fun startFxStream(start: Long) {
+        fxBook = null
         rates.clear()
         upbitConnected = false
         fxConnectionStart = start
+    }
+    @Synchronized fun putFxBook(book: Book) {
+        if (book.time >= (fxBook?.time ?: 0)) fxBook = book
+    }
+    fun fxBook(): Book? = fxBook
+    @Synchronized fun disconnectFx() {
+        fxBook = null
+        upbitConnected = false
     }
     @Synchronized fun put(rate: Rate) {
         rates[rate.time] = rate
@@ -112,5 +123,5 @@ class LiveMarket {
         if (symbol == null) detailClients.remove(client) else detailClients[client] = symbol
     }
 
-    fun detailSymbols(): List<String> = detailClients.values.toSortedSet().toList()
+    fun detailSymbols(): List<String> = (detailClients.values + heldSymbols).toSortedSet().toList()
 }

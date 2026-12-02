@@ -37,6 +37,9 @@ class ExchangeStreams(
     private val events: ApplicationEventPublisher,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private val exchangeReader = mapper.reader().with(
+        com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS
+    )
     private val recoveryExecutor = Executors.newSingleThreadExecutor()
     private val connections = ConcurrentHashMap<StreamGroup, Connection>()
     private val upbit = Connection()
@@ -131,7 +134,17 @@ class ExchangeStreams(
         if (updated.isNotEmpty()) events.publishEvent(MarketChange(tickers = updated))
     }
 
-    private fun upbitMessage(body: JsonNode) {
+    internal fun upbitMessage(body: JsonNode) {
+        if (body["type"]?.asText() == "orderbook") {
+            val units = body.required("orderbook_units")
+            val book = Book(
+                units.map { Level(decimal(it, "bid_price"), decimal(it, "bid_size")) },
+                units.map { Level(decimal(it, "ask_price"), decimal(it, "ask_size")) },
+                minOf(body.required("timestamp").asLong(), clock.millis()),
+            )
+            market.putFxBook(book)
+            return
+        }
         require(body["type"]?.asText() == "candle.1s") { "업비트 캔들 응답 오류" }
         val time = LocalDateTime.parse(body["candle_date_time_utc"].asText())
             .toInstant(ZoneOffset.UTC).toEpochMilli()
@@ -227,7 +240,10 @@ class ExchangeStreams(
                 failures = 0
                 if (group == null) {
                     market.startFxStream((clock.millis() / 1000 + 1) * 1000)
-                    webSocket.sendText("""[{"ticket":"papertrading"},{"type":"candle.1s","codes":["KRW-USDT"]}]""", true)
+                    val subscriptions = listOf("candle.1s", "orderbook").map {
+                        mapOf("type" to it, "codes" to listOf("KRW-USDT"))
+                    }
+                    webSocket.sendText(mapper.writeValueAsString(listOf(mapOf("ticket" to "papertrading")) + subscriptions), true)
                 } else if (group.detail) {
                     recoveryExecutor.submit { seedTrades(group, this@Connection, attempt) }
                 }
@@ -277,7 +293,7 @@ class ExchangeStreams(
             if (!isCurrent(attempt)) return
             try {
                 lastFrame = clock.millis()
-                receive(mapper.readTree(message))
+                receive(exchangeReader.readTree(message))
             } catch (failure: Exception) { fail(failure, attempt) }
         }
 
@@ -289,7 +305,7 @@ class ExchangeStreams(
             connecting = false
             failures = minOf(failures + 1, 6)
             retryAt = clock.millis() + (1000L shl failures) + (0..1000).random()
-            if (group == null) market.upbitConnected = false
+            if (group == null) market.disconnectFx()
             if (group?.marketTickers == true) market.binanceConnected = false
             clearDetail()
             if (group?.detail != true) events.publishEvent(MarketChange())
