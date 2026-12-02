@@ -107,7 +107,8 @@ class ExchangeStreams(
             stream.endsWith("@trade") -> {
                 val trade = Trade(body["t"].asText(), decimal(body, "p"), decimal(body, "q"),
                     body["T"].asLong(), if (body["m"].asBoolean()) "SELL" else "BUY")
-                state.put(trade)
+                events.publishEvent(MarketChange(symbol, advance = state.put(trade)))
+                return
             }
             else -> return
         }

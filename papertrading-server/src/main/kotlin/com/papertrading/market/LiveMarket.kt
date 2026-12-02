@@ -15,19 +15,23 @@ data class Ticker(
 data class Rate(val time: Long, val price: BigDecimal, val receivedAt: Long)
 
 // A null symbol refreshes shared state such as exchange connectivity or the conversion rate.
-data class MarketChange(val symbol: String? = null, val tickers: Set<String> = emptySet()) {
+data class MarketChange(val symbol: String? = null, val advance: TradeAdvance? = null, val tickers: Set<String> = emptySet()) {
     fun includes(selection: String?): Boolean {
         if (tickers.isNotEmpty()) return selection == null || selection in tickers
         return symbol == null || symbol == selection
     }
 }
+data class TradeAdvance(val previousId: String, val trade: Trade)
 
-data class CandleTicks(val seconds: List<Bar>, val trades: List<Trade>)
+class CandleTicks(private val earlier: List<Bar>, private val latest: Bar?, val trades: List<Trade>) {
+    val seconds: List<Bar> get() = latest?.let { earlier + it } ?: earlier
+}
 
 class SymbolState {
     private val bars = TreeMap<Long, Bar>()
     private val trades = TreeMap<Long, Trade>()
     private var forming: TradeCandle? = null
+    private var earlierBars: List<Bar>? = null
     private var book: Book? = null
     private var ticker: Ticker? = null
 
@@ -37,15 +41,21 @@ class SymbolState {
     }
 
     private fun rememberBar(bar: Bar) {
+        if (bar.time != bars.lastEntry()?.key) earlierBars = null
         bars[bar.time] = bar
         while (bars.size > 1800) bars.pollFirstEntry()
     }
-    @Synchronized fun put(trade: Trade) {
+    @Synchronized fun put(trade: Trade): TradeAdvance? {
+        val previous = trades.lastEntry()
         rememberTrade(trade)
         val time = Interval.SECOND.start(trade.time)
-        if (time < (bars.lastEntry()?.key ?: 0L) || bars[time]?.complete == true) return
+        if (time < (bars.lastEntry()?.key ?: 0L) || bars[time]?.complete == true) return null
+        val sameSecond = forming?.time == time
         val candle = forming?.takeIf { it.time == time } ?: TradeCandle(time).also { forming = it }
-        candle.add(trade)?.let(::rememberBar)
+        val bar = candle.add(trade) ?: return null
+        rememberBar(bar)
+        if (!sameSecond || previous == null || trade.id.toLong() <= previous.key) return null
+        return TradeAdvance(previous.value.id, trade)
     }
 
     @Synchronized fun seedTrade(trade: Trade, now: Long) {
@@ -61,7 +71,11 @@ class SymbolState {
     @Synchronized fun put(value: Ticker) {
         if (value.time >= (ticker?.time ?: 0)) ticker = value
     }
-    @Synchronized fun candleTicks() = CandleTicks(bars.values.toList(), trades.descendingMap().values.toList())
+    @Synchronized fun candleTicks(): CandleTicks {
+        val latest = bars.lastEntry()
+        val earlier = earlierBars ?: latest?.let { bars.headMap(it.key).values.toList() }.orEmpty().also { earlierBars = it }
+        return CandleTicks(earlier, latest?.value, trades.descendingMap().values.toList())
+    }
     @Synchronized fun book(): Book? = book
     @Synchronized fun ticker(): Ticker? = ticker
     @Synchronized fun clearDetail() {

@@ -6,6 +6,7 @@ import com.papertrading.storage.CandleHistory
 import com.papertrading.storage.CandleStore
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 
 internal class LiveCandleSeries(
     private val store: CandleStore,
@@ -24,8 +25,7 @@ internal class LiveCandleSeries(
         buckets.invalidateAll()
     }
 
-    fun recent(key: CandleKey, seconds: List<Bar>, rate: Rate?): List<Bar> {
-        val now = clock.instant()
+    fun recent(key: CandleKey, seconds: List<Bar>, rate: Rate?, now: Instant = clock.instant()): List<Bar> {
         val page = pages.get(key) { history.page(CandleQuery(it, now.toEpochMilli() + 1)) }
         val cutoff = historyCutoff(key.currency, now)
         val visibleFrom = if (page.size == 300) maxOf(page.first().time, cutoff) else cutoff

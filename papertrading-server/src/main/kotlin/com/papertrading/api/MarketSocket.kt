@@ -11,6 +11,7 @@ import org.springframework.web.socket.*
 import org.springframework.web.socket.config.annotation.*
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator
 import org.springframework.web.socket.handler.TextWebSocketHandler
+import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ArrayBlockingQueue
@@ -30,6 +31,8 @@ class MarketSocket(
         @Volatile var closing: CloseStatus? = null
         val pending = ArrayBlockingQueue<(Client) -> Unit>(128)
         var previous = mutableMapOf<Long, Bar>()
+        var lastTrade: Trade? = null
+        var rate: Rate? = null
         var sequence = 0L
         val opened = System.nanoTime()
     }
@@ -59,7 +62,7 @@ class MarketSocket(
             client.pending.clear()
             client.subscription = request
             live.subscribeDetail(session.id, request.symbol)
-            enqueue(client, prepare(request, initial = true))
+            enqueue(client, prepare(request, MarketChange(), initial = true))
         } catch (failure: Exception) {
             client.pending.clear()
             client.subscription = null
@@ -76,18 +79,18 @@ class MarketSocket(
         for (client in clients.values) {
             val request = client.subscription ?: continue
             if (client.closing != null || !change.includes(request.symbol)) continue
-            val delivery = deliveries.getOrPut(request) { prepare(request) }
+            val delivery = deliveries.getOrPut(request) { prepare(request, change) }
             // Each overview replaces the entire list, including the first frame after subscribing.
             if (request.symbol == null) client.pending.clear()
             if (!client.pending.offer(delivery)) {
                 // The replacement includes the accumulated OHLC and volume of every intervening trade.
                 client.pending.clear()
-                enqueue(client, prepare(request, initial = true))
+                enqueue(client, prepare(request, MarketChange(), initial = true))
             }
         }
     }
 
-    private fun prepare(request: Subscription, initial: Boolean = false): (Client) -> Unit {
+    private fun prepare(request: Subscription, change: MarketChange, initial: Boolean = false): (Client) -> Unit {
         val currency = QuoteCurrency.valueOf(request.currency)
         val symbol = request.symbol
         if (symbol == null) {
@@ -95,8 +98,35 @@ class MarketSocket(
             return { write(it, mapOf("type" to "overview", "payload" to overview.value)) }
         }
         val key = CandleKey(symbol, currency, Interval.parse(request.interval))
-        val snapshot = lazy { queries.snapshot(key) }
-        return { client -> sendDetail(client, snapshot.value, initial) }
+        val rate = live.rate()
+        val captured = queries.captureSnapshot(key, rate)
+        val advance = change.advance
+        return { client ->
+            if (initial || advance == null || !sendTrade(client, key, advance, rate)) {
+                sendDetail(client, captured.value, initial)
+            }
+        }
+    }
+
+    private fun sendTrade(client: Client, key: CandleKey, advance: TradeAdvance, rate: Rate?): Boolean {
+        val last = client.lastTrade ?: return false
+        if (last.id != advance.previousId || (key.currency == QuoteCurrency.KRW && rate != client.rate)) return false
+        val trade = advance.trade
+        val time = key.interval.start(trade.time)
+        val previous = client.previous[time] ?: return false
+        if (previous.complete || previous.close.compareTo(last.price) != 0) return false
+        val factor = if (key.currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price ?: return false
+        val price = trade.price * factor
+        val bar = previous.copy(high = maxOf(previous.high, price), low = minOf(previous.low, price),
+            close = price, volume = previous.volume + trade.quantity,
+            quoteVolume = previous.quoteVolume + price * trade.quantity)
+        val execution = trade.copy(price = price)
+        val payload = mapOf("symbol" to key.symbol, "interval" to key.interval.code, "currency" to key.currency,
+            "trade" to execution, "candle" to bar)
+        write(client, mapOf("type" to "trade", "payload" to payload))
+        client.previous[time] = bar
+        client.lastTrade = execution
+        return true
     }
 
     private fun sendDetail(client: Client, snapshot: MarketSnapshot, initial: Boolean) {
@@ -107,6 +137,8 @@ class MarketSocket(
         val type = if (initial) "snapshot" else "update"
         write(client, mapOf("type" to type, "payload" to snapshot.copy(candles = changed)))
         client.previous = snapshot.candles.associateByTo(mutableMapOf()) { it.time }
+        client.lastTrade = snapshot.trades.firstOrNull()
+        client.rate = snapshot.rate
     }
 
     private fun enqueue(client: Client, delivery: (Client) -> Unit) {

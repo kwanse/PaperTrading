@@ -22,6 +22,12 @@ export interface MarketFrame {
   ticker: Ticker | null; book: Book | null; trades: Trade[];
   rate: Rate | null; status: MarketStatus; cutoff: number;
 }
+export type MarketSelection = Pick<MarketFrame, 'symbol' | 'currency' | 'interval'>;
+export interface TradeUpdate extends MarketSelection { trade: Trade; candle: LiveCandle }
+export type DetailMessage =
+  | { type: 'snapshot' | 'update'; sequence: number; payload: MarketFrame }
+  | { type: 'trade'; sequence: number; payload: TradeUpdate };
+
 export interface CandlePage { candles: LiveCandle[]; before: number | null; cutoff: number }
 
 export function assetForPair(pair: string) {
@@ -43,14 +49,20 @@ export function currentMarketPrice(frame: Pick<MarketFrame, 'trades' | 'ticker'>
 
 export function mergeCandles(previous: LiveCandle[], incoming: LiveCandle[]) {
   if (incoming.length === 0) return previous;
+  if (incoming.length === 1 && previous.at(-1)?.time === incoming[0].time) {
+    return [...previous.slice(0, -1), incoming[0]];
+  }
   const byTime = new Map(previous.map((bar) => [bar.time, bar]));
   incoming.forEach((bar) => byTime.set(bar.time, bar));
   return [...byTime.values()].sort((a, b) => a.time - b.time).slice(-300);
 }
 
-export function matchesSelection(frame: MarketFrame, selection: {
-  symbol: string; currency: Currency; interval: ChartInterval;
-}) {
+export function applyTradeUpdate(frame: MarketFrame, update: TradeUpdate): MarketFrame {
+  return { ...frame, candles: mergeCandles(frame.candles, [update.candle]),
+    trades: [update.trade, ...frame.trades.slice(0, 99)] };
+}
+
+export function matchesSelection(frame: MarketSelection, selection: MarketSelection) {
   return frame.symbol === selection.symbol && frame.currency === selection.currency
     && frame.interval === selection.interval;
 }

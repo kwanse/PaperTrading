@@ -72,16 +72,24 @@ class MarketQueries(
 
     fun snapshot(key: CandleKey): MarketSnapshot {
         validate(key)
+        return captureSnapshot(key).value
+    }
+
+    internal fun captureSnapshot(key: CandleKey, rate: Rate? = live.rate()): Lazy<MarketSnapshot> {
         val state = live.symbol(key.symbol)
-        val rate = live.rate()
         val factor = if (key.currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price
         val ticks = state.candleTicks()
-        val bars = candles.recent(key, ticks.seconds, rate)
-        return MarketSnapshot(key.symbol, key.currency, key.interval.code, bars,
-            state.ticker()?.let { if (factor != null) convert(it, factor) else null },
-            state.book()?.let { if (factor != null) convert(it, factor) else null },
-            if (factor == null) emptyList() else ticks.trades.map { it.copy(price = it.price * factor) },
-            rate, status(), historyCutoff(key.currency, clock.instant()))
+        val ticker = state.ticker()
+        val book = state.book()
+        val now = clock.instant()
+        return lazy {
+            val bars = candles.recent(key, ticks.seconds, rate, now)
+            MarketSnapshot(key.symbol, key.currency, key.interval.code, bars,
+                ticker?.let { if (factor != null) convert(it, factor) else null },
+                book?.let { if (factor != null) convert(it, factor) else null },
+                if (factor == null) emptyList() else ticks.trades.map { it.copy(price = it.price * factor) },
+                rate, status(), historyCutoff(key.currency, now))
+        }
     }
 
     fun overview(currency: QuoteCurrency): MarketsOverview {

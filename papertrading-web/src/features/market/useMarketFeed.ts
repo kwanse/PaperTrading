@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChartInterval } from './market';
-import { matchesSelection, mergeCandles } from './liveProtocol';
-import type { CandlePage, Currency, MarketFrame, MarketOverviewFrame } from './liveProtocol';
+import { applyTradeUpdate, matchesSelection, mergeCandles } from './liveProtocol';
+import type {
+  CandlePage, Currency, DetailMessage, MarketFrame, MarketOverviewFrame, MarketSelection,
+} from './liveProtocol';
 
 export const isLiveMarket = import.meta.env.VITE_MARKET_MODE !== 'mock';
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -69,7 +70,7 @@ export function useCurrency() {
   return [currency, setCurrency] as const;
 }
 
-export function useMarketFeed(selection: { symbol: string; currency: Currency; interval: ChartInterval }) {
+export function useMarketFeed(selection: MarketSelection) {
   const { symbol, currency, interval } = selection;
   const [frame, setFrame] = useState<MarketFrame | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
@@ -85,11 +86,12 @@ export function useMarketFeed(selection: { symbol: string; currency: Currency; i
     setFrame(null); setHistory(null); setHistoryError(''); setLoading(false); setConnection('connecting');
     let sequence = 0;
     return subscribe({ symbol, currency, interval }, (raw) => {
-      const message = raw as { type: string; sequence: number; payload: MarketFrame };
+      const message = raw as DetailMessage;
       if (message.sequence <= sequence && message.type !== 'snapshot') return;
       if (!matchesSelection(message.payload, { symbol, currency, interval })) return;
       sequence = message.sequence;
       setFrame((previous) => {
+        if (message.type === 'trade') return previous && applyTradeUpdate(previous, message.payload);
         const candles = message.type === 'snapshot' ? message.payload.candles
           : mergeCandles(previous?.candles ?? [], message.payload.candles);
         const visible = candles[0]?.time < message.payload.cutoff

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatPrice } from '../../shared/format.ts';
-import { currentMarketPrice, matchesSelection, mergeCandles, tickerCoin } from './liveProtocol.ts';
+import { applyTradeUpdate, currentMarketPrice, matchesSelection, mergeCandles, tickerCoin } from './liveProtocol.ts';
 import type { LiveCandle, MarketFrame, Ticker, Trade } from './liveProtocol.ts';
 
 function bar(time: number, volume = 2): LiveCandle {
@@ -74,4 +74,16 @@ test('an exchange ticker outside the demo list retains its symbol and actual quo
 test('small changes above one USDT or one won stay visible in market rows', () => {
   assert.notEqual(formatPrice(1.0001), formatPrice(1.0002));
   assert.notEqual(formatPrice(12.01, 'KRW'), formatPrice(12.02, 'KRW'));
+});
+
+test('each compact trade frame updates the price, chart and recent executions together', () => {
+  const previous = { symbol: 'BTCUSDT', interval: '15m', currency: 'USDT',
+    candles: [bar(0)], trades: [trade(10, 20)] } as MarketFrame;
+  const nextTrade = { ...trade(12, 22), id: '102' };
+  const candle = { ...bar(0, 3), close: 12, complete: false };
+  const next = applyTradeUpdate(previous, { ...previous, trade: nextTrade, candle });
+  assert.deepEqual(next.candles, [candle]);
+  assert.equal(currentMarketPrice(next)?.price, candle.close);
+  assert.deepEqual(next.trades.map(row => row.id), ['102', '101']);
+  assert.equal(previous.candles[0].volume, 2);
 });
