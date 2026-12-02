@@ -14,19 +14,18 @@ import java.time.ZoneOffset
 @Component
 class RecoveryJobs(
     private val properties: MarketProperties,
+    private val catalog: MarketCatalog,
     private val rest: ExchangeRest,
     private val store: CandleStore,
     private val journals: Journals,
     private val clock: Clock,
 ) {
-    private var symbolIndex = 0
-    private var daySymbolIndex = 0
     private val logger = LoggerFactory.getLogger(javaClass)
     @Volatile final var error: String? = null
         private set
 
     @Scheduled(fixedDelay = 1000, initialDelay = 2000) fun recentCandles() = guarded {
-        val symbol = properties.symbols[Math.floorMod(symbolIndex++, properties.symbols.size)]
+        val symbol = catalog.nextSymbol("recent") ?: return@guarded
         val end = clock.millis() / 1000 * 1000 - 2000
         val key = "recent:$symbol"
         val start = maxOf(store.cursor(key) ?: (end - 300_000),
@@ -57,7 +56,7 @@ class RecoveryJobs(
     }
 
     @Scheduled(fixedDelay = 1000, initialDelay = 4000) fun todayCandles() = guarded {
-        val symbol = properties.symbols[Math.floorMod(daySymbolIndex++, properties.symbols.size)]
+        val symbol = catalog.nextSymbol("day") ?: return@guarded
         val today = LocalDate.now(clock)
         val key = "day:$symbol:$today"
         val start = store.cursor(key) ?: today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()

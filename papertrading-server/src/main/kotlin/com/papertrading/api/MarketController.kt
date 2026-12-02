@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.*
 class MarketController(private val queries: MarketQueries) {
     @GetMapping fun overview(@RequestParam(defaultValue = "USDT") currency: QuoteCurrency) = queries.overview(currency)
 
+    @GetMapping("/symbols") fun symbols() = queries.symbols()
+
     @GetMapping("/{symbol}/candles") fun candles(
         @PathVariable symbol: String,
         @RequestParam(defaultValue = "USDT") currency: QuoteCurrency,

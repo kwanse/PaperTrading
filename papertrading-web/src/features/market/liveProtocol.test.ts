@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { currentMarketPrice, matchesSelection, mergeCandles } from './liveProtocol.ts';
+import { formatPrice } from '../../shared/format.ts';
+import { currentMarketPrice, matchesSelection, mergeCandles, tickerCoin } from './liveProtocol.ts';
 import type { LiveCandle, MarketFrame, Ticker, Trade } from './liveProtocol.ts';
 
 function bar(time: number, volume = 2): LiveCandle {
@@ -61,4 +62,16 @@ test('KRW prices use the frame conversion and update when the rate changes witho
   const after = currentMarketPrice({ ticker: null, trades: [{ ...usdt, price: 141000 }] });
   assert.deepEqual(before, { price: 140000, time: 2000 });
   assert.deepEqual(after, { price: 141000, time: 2000 });
+});
+
+test('an exchange ticker outside the demo list retains its symbol and actual quote', () => {
+  const coin = tickerCoin({ ...ticker(0.25, 1000), symbol: '币安人生USDT' });
+  assert.equal(coin.symbol, '币安人生');
+  assert.equal(coin.name, '币安人生');
+  assert.equal(coin.price, 0.25);
+});
+
+test('small changes above one USDT or one won stay visible in market rows', () => {
+  assert.notEqual(formatPrice(1.0001), formatPrice(1.0002));
+  assert.notEqual(formatPrice(12.01, 'KRW'), formatPrice(12.02, 'KRW'));
 });

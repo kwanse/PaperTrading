@@ -6,8 +6,8 @@ import { LiveOrderBook, RecentTrades } from '../features/market/LiveOrderBook';
 import { CurrencySwitch, MarketConnection } from '../features/market/MarketConnection';
 import { useCurrency, useMarketFeed } from '../features/market/useMarketFeed';
 import { currentMarketPrice, matchesSelection } from '../features/market/liveProtocol';
-import { intervalMilliseconds, mockCoins } from '../features/market/market';
-import type { ChartInterval, Coin } from '../features/market/market';
+import { intervalMilliseconds, marketAsset } from '../features/market/market';
+import type { ChartInterval, MarketAsset } from '../features/market/market';
 import type { Currency } from '../features/market/liveProtocol';
 import { formatMarketVolume, formatPrice } from '../shared/format';
 import { Change, CoinIcon } from '../shared/ui';
@@ -15,9 +15,7 @@ import { Change, CoinIcon } from '../shared/ui';
 export function LiveTradePage() {
   const { symbol = 'BTC' } = useParams();
   const [currency, setCurrency] = useCurrency();
-  const coin = mockCoins.find((item) => item.symbol === symbol);
-  if (!coin) return <div className="not-found"><h1>지원하지 않는 종목입니다.</h1>
-    <Link to="/markets">마켓으로 돌아가기</Link></div>;
+  const coin = marketAsset(symbol);
   return <>
     <PageHeading title={`${coin.name} 마켓`} subtitle="실시간 호가와 시장 체결, 캔들 차트를 확인하세요."
       parent={{ to: '/markets', label: '마켓' }} statusLabel={`바이낸스 · ${currency}`} />
@@ -27,7 +25,7 @@ export function LiveTradePage() {
   </>;
 }
 
-function MarketDetail({ coin, currency }: { coin: Coin; currency: Currency }) {
+function MarketDetail({ coin, currency }: { coin: MarketAsset; currency: Currency }) {
   const [interval, setInterval] = useState<ChartInterval>('1H');
   const selection = { symbol: `${coin.symbol}USDT`, currency, interval };
   const feed = useMarketFeed(selection);
@@ -40,6 +38,9 @@ function MarketDetail({ coin, currency }: { coin: Coin; currency: Currency }) {
   const hasGaps = bars.some((bar, index) =>
     index > 0 && bar.time - bars[index - 1].time > intervalMilliseconds[interval]);
   const chartPage = feed.history ? `history-${feed.history.candles.at(-1)?.time}` : 'live';
+
+  if (feed.connection === 'error' && !frame) return <div className="not-found">
+    <h2>종목을 구독할 수 없습니다.</h2><Link to="/markets">마켓으로 돌아가기</Link></div>;
 
   return <>
     <MarketConnection connection={feed.connection} status={frame?.status} rate={frame?.rate} currency={currency} />

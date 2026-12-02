@@ -21,7 +21,7 @@ class Application {
 
 @ConfigurationProperties("market")
 data class MarketProperties(
-    val symbols: List<String> = listOf("BTCUSDT"),
+    val symbols: List<String> = listOf("ALL"),
     val enabled: Boolean = true,
     val previousCandleUrl: String = "",
     val previousCandleUser: String = "",
@@ -35,11 +35,14 @@ data class MarketProperties(
     val allowedOrigins: List<String> = listOf("http://127.0.0.1:5173"),
 ) {
     init {
-        require(symbols.isNotEmpty() && symbols.size <= 20)
-        require(symbols.all { it.matches(Regex("[A-Z0-9]{2,16}USDT")) })
+        require(symbols == listOf("ALL") || (symbols.isNotEmpty() && symbols.all(::isUsdtSymbol)))
         require(maxPendingRecords >= 10_000)
     }
 }
+
+private val usdtSymbol = Regex("""[\p{L}\p{M}\p{N}_-]+USDT""")
+
+fun isUsdtSymbol(symbol: String) = usdtSymbol.matches(symbol)
 
 fun main(args: Array<String>) {
     runApplication<Application>(*args)

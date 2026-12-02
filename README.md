@@ -31,7 +31,7 @@ Git은 저장소 루트에서 관리합니다. 클라이언트와 서버 폴더 
 
 ## 서버 실행
 
-시세 서버에는 JDK 21이 필요합니다. 기본 수집 종목은 BTCUSDT·ETHUSDT·SOLUSDT입니다.
+시세 서버에는 JDK 21이 필요합니다. 기본값은 바이낸스에서 거래 중인 USDT 현물 전체이며 신규 상장을 자동 반영합니다.
 
 ```sh
 cd papertrading-server

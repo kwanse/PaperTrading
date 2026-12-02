@@ -1,16 +1,14 @@
 import { CandlestickChart, ChartNoAxesCombined, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import { chartIntervals, createCandles } from './market';
-import type { Candle, ChartInterval, Coin } from './market';
+import type { Candle, ChartInterval, Coin, MarketAsset } from './market';
 import type { Currency } from './liveProtocol';
 import { formatPrice } from '../../shared/format';
 import { ChartPlot } from './ChartPlot';
 import { viewportDefaults } from './chartGeometry';
 import { useChartViewport } from './useChartViewport';
 
-interface Props {
-  coin: Coin;
-  candles?: Candle[];
+type Props = ({ coin: Coin; candles?: undefined } | { coin: MarketAsset; candles: Candle[] }) & {
   currency?: Currency;
   interval?: ChartInterval;
   onIntervalChange?: (interval: ChartInterval) => void;
@@ -24,7 +22,7 @@ export const PriceChart = memo(function PriceChart(props: Props) {
   const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
   const interval = props.interval ?? localInterval;
   const candles = useMemo(
-    () => props.candles ?? createCandles(coin, interval),
+    () => props.candles !== undefined ? props.candles : createCandles(props.coin, interval),
     [props.candles, coin, interval],
   );
 
@@ -62,7 +60,7 @@ function ChartViewport({ candles, interval, currency, coin, chartType, currentPr
   candles: Candle[];
   interval: ChartInterval;
   currency: Currency;
-  coin: Coin;
+  coin: MarketAsset;
   chartType: 'candles' | 'line';
   onLoadEarlier?: () => void;
   currentPrice?: number | null;

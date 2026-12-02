@@ -1,3 +1,4 @@
+import { assetForPair, tickerCoin } from '../features/market/liveProtocol';
 import { BarChart3, LayoutGrid } from 'lucide-react';
 import { NavLink, useMatch } from 'react-router-dom';
 import { PageHeading } from '../components/AppShell';
@@ -37,16 +38,13 @@ function LiveOverview({ demo, currency, rankings }: {
   demo: TradingDemo; currency: Currency; rankings: boolean;
 }) {
   const { frame, connection } = useMarketOverview(currency);
-  const coins = (frame?.tickers ?? []).flatMap((ticker) => {
-    const coin = demo.coins.find((item) => `${item.symbol}USDT` === ticker.symbol);
-    return coin ? [{ ...coin, price: ticker.price, high: ticker.high, low: ticker.low,
-      volume: ticker.volume, change: ticker.change }] : [];
-  });
+  const coins = (frame?.tickers ?? []).map(tickerCoin);
+  const assets = frame?.symbols?.map(assetForPair) ?? coins;
   return <>
     <MarketConnection connection={connection} status={frame?.status} rate={frame?.rate} currency={currency} />
-    {coins.length === 0 ? <section className="panel chart-empty" role="status">
+    {assets.length === 0 ? <section className="panel chart-empty" role="status">
       실시간 시세를 기다리고 있습니다. 서버가 실행 중인지 확인해 주세요.
-    </section> : rankings ? <TradingData coins={coins} currency={currency} live />
-      : <MarketOverview demo={{ ...demo, coins }} currency={currency} live />}
+    </section> : rankings ? <TradingData coins={coins} marketCount={assets.length} currency={currency} live />
+      : <MarketOverview demo={{ ...demo, coins }} assets={assets} currency={currency} live />}
   </>;
 }

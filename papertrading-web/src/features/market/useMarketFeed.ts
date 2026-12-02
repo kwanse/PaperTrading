@@ -37,7 +37,7 @@ function subscribe(request: object, receive: (message: unknown) => void,
         receivedAt = Date.now();
         retries = 0;
         onState('connected');
-        receive(message);
+        if (message.type !== 'heartbeat') receive(message);
       } catch {
         onState('error');
         current.close();

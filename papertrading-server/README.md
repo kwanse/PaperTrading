@@ -17,7 +17,7 @@ cd papertrading-server
 
 | 환경 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `MARKET_SYMBOLS` | `BTCUSDT,ETHUSDT,SOLUSDT` | 수집 종목, 쉼표 구분, 최대 20개 |
+| `MARKET_SYMBOLS` | `ALL` | 활성 USDT 현물 전체. 특정 종목만 수집하려면 쉼표로 구분 |
 | `MARKET_ENABLED` | `true` | 외부 수집·다운로드 활성화 |
 | `MARKET_CANDLE_PATH` | `./var/candles` | 인스턴스의 RocksDB 캔들 저장 디렉터리 |
 | `MARKET_JOURNAL_PATH` | `./var/journal` | 수신 후 배치 반영을 기다리는 두 RocksDB 저널 |
@@ -26,8 +26,9 @@ cd papertrading-server
 | `MARKET_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | 브라우저 WebSocket 출처 |
 | `PORT` | `8080` | 서버 포트 |
 
-기존 클라이언트의 종목 메타데이터는 BTC·ETH·SOL·XRP·DOGE·ADA·AVAX·LINK·DOT·SUI입니다.
-초기에는 기본 3개를 수집하고 `MARKET_SYMBOLS`로 확대할 수 있습니다.
+시작 시 바이낸스 거래소 정보를 조회하고 10분마다 갱신합니다. 마지막 목록은 인스턴스 디스크에 저장됩니다.
+`GET /api/markets/symbols`로 수집 대상으로 등록된 거래쌍을 확인할 수 있습니다.
+전체 마켓 티커는 전용 WebSocket에서 구독합니다. 초봉은 별도 연결당 최대 40종목씩 구독합니다. 호가와 체결은 상세 화면을 보는 동안 구독합니다.
 
 ## 일별 캔들 이관
 
@@ -136,7 +137,7 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 
 - `snapshot`: 최근 300개 캔들, 현재가, 호가, 최근 체결, 테더 가격, 연결·저장 상태.
 - `update`: 변경된 캔들과 최신 호가·체결·현재가. 캔들은 시각을 키로 **대체**합니다.
-- `overview`: 마켓 개요/Trading Data용 티커 목록.
+- `overview`는 목록 구독과 각 시세 갱신 때마다 수집 대상 전체 종목과 수신된 최신 티커를 함께 보냅니다.
 - `sequence`는 연결별 증가값입니다. 재연결 시 새 snapshot으로 교체합니다.
 - 새 구독을 보내면 같은 연결의 이전 구독을 대체합니다. 메시지 최대 2 KiB, 연결 상한 500개입니다.
 - `status.pendingLive`, `pendingHistory`, `storageHealthy`로 저장 지연을 확인할 수 있습니다.

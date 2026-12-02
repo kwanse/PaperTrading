@@ -1,5 +1,6 @@
 package com.papertrading.api
 
+import com.papertrading.exchange.MarketCatalog
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
 import com.papertrading.storage.CandleDayPublished
@@ -32,12 +33,15 @@ data class MarketSnapshot(
     val status: MarketStatus,
     val cutoff: Long,
 )
-data class MarketsOverview(val tickers: List<Ticker>, val rate: Rate?, val status: MarketStatus)
+data class MarketsOverview(
+    val symbols: List<String>, val tickers: List<Ticker>, val rate: Rate?, val status: MarketStatus,
+)
 data class CandlePage(val candles: List<Bar>, val before: Long?, val cutoff: Long)
 
 @Service
 class MarketQueries(
     private val properties: MarketProperties,
+    private val catalog: MarketCatalog,
     store: CandleStore,
     private val history: CandleHistory,
     private val live: LiveMarket,
@@ -50,8 +54,10 @@ class MarketQueries(
     @EventListener(CandleDayPublished::class)
     fun invalidateRecentCandles() = candles.invalidate()
 
+    fun symbols() = catalog.symbols
+
     fun validate(key: CandleKey) {
-        require(key.symbol in properties.symbols) { "수집하지 않는 종목입니다: ${key.symbol}" }
+        require(catalog.contains(key.symbol)) { "수집하지 않는 종목입니다: ${key.symbol}" }
     }
 
     fun candles(query: CandleQuery): CandlePage {
@@ -79,12 +85,14 @@ class MarketQueries(
     }
 
     fun overview(currency: QuoteCurrency): MarketsOverview {
+        val symbols = catalog.symbols
         val rate = live.rate()
         val factor = if (currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price
-        val tickers = if (factor == null) emptyList() else properties.symbols.mapNotNull {
-            live.symbol(it).ticker()?.let { ticker -> convert(ticker, factor) }
+        val tickers = if (factor == null) emptyList() else symbols.mapNotNull {
+            val ticker = live.symbol(it).ticker() ?: return@mapNotNull null
+            if (currency == QuoteCurrency.USDT) ticker else convert(ticker, factor)
         }
-        return MarketsOverview(tickers, rate, status())
+        return MarketsOverview(symbols, tickers, rate, status())
     }
 
     private fun convert(ticker: Ticker, factor: BigDecimal) = ticker.copy(

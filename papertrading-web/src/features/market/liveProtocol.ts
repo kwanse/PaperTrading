@@ -1,4 +1,5 @@
-import type { Candle, ChartInterval } from './market';
+import { marketAsset } from './market.ts';
+import type { Candle, ChartInterval, Coin } from './market';
 
 export type Currency = 'USDT' | 'KRW';
 export interface LiveCandle extends Candle { samples: number; complete: boolean }
@@ -15,13 +16,22 @@ export interface MarketStatus {
   binance: boolean; upbit: boolean; enabled: boolean; storageHealthy: boolean;
   pendingLive: number; pendingHistory: number;
 }
-export interface MarketOverviewFrame { tickers: Ticker[]; rate: Rate | null; status: MarketStatus }
+export interface MarketOverviewFrame { symbols: string[]; tickers: Ticker[]; rate: Rate | null; status: MarketStatus }
 export interface MarketFrame {
   symbol: string; currency: Currency; interval: ChartInterval; candles: LiveCandle[];
   ticker: Ticker | null; book: Book | null; trades: Trade[];
   rate: Rate | null; status: MarketStatus; cutoff: number;
 }
 export interface CandlePage { candles: LiveCandle[]; before: number | null; cutoff: number }
+
+export function assetForPair(pair: string) {
+  return marketAsset(pair.slice(0, -'USDT'.length));
+}
+
+export function tickerCoin(ticker: Ticker): Coin {
+  return { ...assetForPair(ticker.symbol), price: ticker.price, high: ticker.high, low: ticker.low,
+    volume: ticker.volume, change: ticker.change };
+}
 
 export function currentMarketPrice(frame: Pick<MarketFrame, 'trades' | 'ticker'> | null): CurrentPrice | null {
   if (!frame) return null;

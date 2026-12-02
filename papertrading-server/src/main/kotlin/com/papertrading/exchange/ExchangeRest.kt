@@ -35,6 +35,14 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
     private val binanceGate = RequestGate(150)
     private val upbitGate = RequestGate(160)
 
+    fun activeSymbols(): List<String> {
+        val result = get("https://data-api.binance.vision/api/v3/exchangeInfo" +
+            "?permissions=SPOT&symbolStatus=TRADING&showPermissionSets=false", binanceGate)
+        return activeUsdtSymbols(result)
+    }
+
+    fun tickers(): JsonNode = get("https://data-api.binance.vision/api/v3/ticker/24hr", binanceGate)
+
     fun candles(symbol: String, range: LongRange, limit: Int = 1000): List<Bar> {
         val url = "https://data-api.binance.vision/api/v3/klines?symbol=$symbol&interval=1s" +
             "&startTime=${range.first}&endTime=${range.last}&limit=$limit"
@@ -58,7 +66,7 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
 
     private fun get(url: String, gate: RequestGate): JsonNode {
         gate.await()
-        val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).GET().build()
+        val request = HttpRequest.newBuilder(URI.create(URI.create(url).toASCIIString())).timeout(Duration.ofSeconds(20)).GET().build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofString())
         if (response.statusCode() == 429 || response.statusCode() == 418) {
             val seconds = response.headers().firstValue("Retry-After").orElse("60").toLongOrNull() ?: 60
@@ -78,3 +86,9 @@ class RequestGate(private val intervalMillis: Long) {
     }
     @Synchronized fun defer(delay: Long) { next = System.currentTimeMillis() + delay }
 }
+
+internal fun activeUsdtSymbols(exchange: JsonNode): List<String> = exchange.required("symbols")
+    .filter { it["quoteAsset"].asText() == "USDT" && it["status"].asText() == "TRADING"
+        && it["isSpotTradingAllowed"].asBoolean() }
+    .map { it["symbol"].asText().also { symbol -> require(com.papertrading.isUsdtSymbol(symbol)) } }
+    .distinct().sorted().also { check(it.isNotEmpty()) { "활성 USDT 현물 목록이 비어 있습니다" } }

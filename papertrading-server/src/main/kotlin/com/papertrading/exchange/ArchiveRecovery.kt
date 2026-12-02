@@ -25,6 +25,7 @@ import java.util.zip.ZipInputStream
 )
 class ArchiveRecovery(
     private val properties: MarketProperties,
+    private val catalog: MarketCatalog,
     private val client: HttpClient,
     private val rest: ExchangeRest,
     private val store: CandleStore,
@@ -32,14 +33,13 @@ class ArchiveRecovery(
     private val clock: Clock,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private var symbolIndex = 0
     @Volatile final var error: String? = null
         private set
 
     @Scheduled(fixedDelay = 5000, initialDelay = 10000) fun recover() {
         if (!properties.enabled || journals.history.pending() > properties.maxPendingRecords / 2) return
         try {
-            val symbol = properties.symbols[Math.floorMod(symbolIndex++, properties.symbols.size)]
+            val symbol = catalog.nextSymbol("archive") ?: return
             val earliest = earliest(symbol) ?: return
             recoverDailyTail(symbol, earliest)
             recoverMonth(symbol, earliest)
