@@ -46,14 +46,14 @@ class MemberController(private val members: MemberService) {
 
     @PatchMapping("/me/nickname", consumes = [APPLICATION_JSON_VALUE])
     fun updateNickname(@RequestBody change: NicknameRequest, request: HttpServletRequest): MemberProfile {
-        val memberId = sessionMemberId(request) ?: throw loginRequired()
+        val memberId = request.requireMemberId()
         return members.changeNickname(memberId, change.nickname)
     }
 
     @DeleteMapping("/me", consumes = [APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun withdraw(@RequestBody withdrawal: WithdrawalRequest, request: HttpServletRequest) {
-        val memberId = sessionMemberId(request) ?: throw loginRequired()
+        val memberId = request.requireMemberId()
         members.withdraw(memberId, withdrawal.password)
         logout(request)
     }
@@ -68,6 +68,9 @@ class MemberController(private val members: MemberService) {
         return member.profile
     }
 
-    private fun sessionMemberId(request: HttpServletRequest) =
-        request.getSession(false)?.getAttribute(SESSION_MEMBER_ID) as UUID?
 }
+
+private fun sessionMemberId(request: HttpServletRequest) =
+    request.getSession(false)?.getAttribute(SESSION_MEMBER_ID) as UUID?
+
+internal fun HttpServletRequest.requireMemberId(): UUID = sessionMemberId(this) ?: throw loginRequired()
