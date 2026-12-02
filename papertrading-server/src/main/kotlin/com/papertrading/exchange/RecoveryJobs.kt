@@ -24,7 +24,7 @@ class RecoveryJobs(
     @Volatile final var error: String? = null
         private set
 
-    @Scheduled(fixedDelay = 1000, initialDelay = 2000) fun recentCandles() = guarded {
+    @Scheduled(fixedDelay = 100, initialDelay = 2000) fun recentCandles() = guarded {
         val symbol = catalog.nextSymbol("recent") ?: return@guarded
         val end = clock.millis() / 1000 * 1000 - 2000
         val key = "recent:$symbol"
@@ -33,10 +33,7 @@ class RecoveryJobs(
             else historyCutoff(QuoteCurrency.USDT, clock.instant()) / 1000 * 1000)
         if (start >= end) return@guarded
         val pageEnd = minOf(end, start + 1_000_000)
-        val bars = rest.candles(symbol, start until pageEnd)
-        val records = bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) }
-        val cursor = bars.lastOrNull()?.time?.plus(1000) ?: pageEnd
-        append(records, Coverage(key, start, cursor, cursor))
+        recoverPage(symbol, key, start, pageEnd)
     }
 
     @Scheduled(fixedDelay = 1500, initialDelay = 1000) fun recentRates() = guarded {
@@ -62,10 +59,19 @@ class RecoveryJobs(
         val start = store.cursor(key) ?: today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val end = minOf(start + 1_000_000, clock.millis() / 1000 * 1000 - 300_000)
         if (start >= end) return@guarded
-        val bars = rest.candles(symbol, start until end)
-        val cursor = bars.lastOrNull()?.time?.plus(1000) ?: end
-        append(bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) },
-            Coverage(key, start, cursor, cursor))
+        recoverPage(symbol, key, start, end)
+    }
+
+    private fun recoverPage(symbol: String, key: String, start: Long, end: Long) {
+        val missing = store.firstMissingSeconds(symbol, start, end)
+        if (missing == null) {
+            append(emptyList(), Coverage(key, start, end, end))
+            return
+        }
+        val bars = rest.candles(symbol, missing)
+        val records = bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) }
+        val cursor = bars.lastOrNull()?.time?.plus(1000) ?: (missing.last + 1)
+        append(records, Coverage(key, start, cursor, cursor))
     }
 
     @Scheduled(fixedDelay = 1000, initialDelay = 5000) fun historicalRates() = guarded {

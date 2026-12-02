@@ -89,6 +89,18 @@ class BatchWriterTest {
         }
     }
 
+    @Test fun `unicode candles persist and recovery picks only the interior gap`() {
+        val symbol = "币安人生USDT"
+        val first = record().copy(symbol = symbol)
+        val last = first.copy(bar = first.bar!!.copy(time = time + 3000))
+        DurableJournal(directory.resolve("journal"), jacksonObjectMapper(), JournalLimits(100, 0)).use { journal ->
+            journal.append(listOf(first, last))
+            writer.flush(journal)
+            assertThat(store.firstMissingSeconds(symbol, time, time + 4000)).isEqualTo(time + 1000 until time + 3000)
+            assertThat(store.firstMissingSeconds(symbol, time, time + 1000)).isNull()
+        }
+    }
+
     @Test fun `older archive cannot overwrite REST confirmed prices`() {
         DurableJournal(directory.resolve("journal"), jacksonObjectMapper(), JournalLimits(100, 0)).use { journal ->
             journal.append(listOf(record(3)))
