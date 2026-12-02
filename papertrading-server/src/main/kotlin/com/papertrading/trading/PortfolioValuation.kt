@@ -1,0 +1,137 @@
+package com.papertrading.trading
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
+import com.papertrading.market.Book
+import com.papertrading.market.Level
+import com.papertrading.market.LiveMarket
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.stereotype.Component
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+
+internal val SEOUL = ZoneId.of("Asia/Seoul")
+internal fun monthStart(time: Instant): LocalDate = time.atZone(SEOUL).toLocalDate().withDayOfMonth(1)
+private val INITIAL_KRW = BigDecimal("10000000")
+
+class ValuationBooks(private val bids: Map<String, List<Level>>) {
+    private fun proceedsUsdt(balance: Balance): BigDecimal? {
+        if (balance.quantity.signum() == 0 || balance.asset == "USDT") return balance.quantity
+        val gross = bids[balance.asset]?.sweep(balance.quantity)?.setScale(8, RoundingMode.DOWN) ?: return null
+        return gross - (gross * TAKER_RATE).setScale(8, RoundingMode.HALF_UP)
+    }
+
+    fun liquidation(balances: List<Balance>): BigDecimal? {
+        var tether = ZERO
+        for (balance in balances) tether += proceedsUsdt(balance) ?: return null
+        if (tether.signum() == 0) return ZERO
+        return bids["USDT"]?.sweep(tether)?.setScale(8, RoundingMode.DOWN)
+    }
+
+    fun profit(balances: List<Balance>): BigDecimal? {
+        val proceeds = liquidation(balances) ?: return null
+        return balances.fold(proceeds) { value, balance -> value + balance.realizedKrw - balance.costKrw }
+    }
+}
+
+@Component
+class ValuationFeed(
+    private val market: LiveMarket, private val jdbc: JdbcClient,
+    private val mapper: ObjectMapper, private val clock: Clock,
+) {
+    private fun book(asset: String) = if (asset == "USDT") market.fxBook() else market.symbol(asset + "USDT").book()
+
+    fun capture(assets: Set<String>, at: Instant): ValuationBooks {
+        val bids = (assets + "USDT").mapNotNull { asset ->
+            book(asset)?.takeIf { it.freshAt(at.toEpochMilli()) }?.let { asset to it.bids }
+        }.toMap()
+        return ValuationBooks(bids)
+    }
+
+    @Scheduled(fixedDelay = 3000)
+    fun subscribeHoldings() {
+        val assets = jdbc.sql("SELECT DISTINCT asset FROM paper_balances WHERE quantity > 0 AND asset NOT IN ('KRW','USDT')")
+            .query(String::class.java).list()
+        market.heldSymbols = assets.map { it + "USDT" }.toSet()
+    }
+
+    @Scheduled(fixedDelay = 1000)
+    fun saveClosingBids() {
+        val now = clock.instant()
+        val next = monthStart(now).plusMonths(1)
+        val boundary = next.atStartOfDay(SEOUL).toInstant()
+        if (boundary.toEpochMilli() - now.toEpochMilli() > QUOTE_LIFETIME_MS) return
+        val assets = market.detailSymbols().map { it.removeSuffix("USDT") } + "USDT"
+        for (asset in assets) {
+            val book = book(asset)?.takeIf { it.freshAt(boundary.toEpochMilli()) } ?: continue
+            jdbc.sql("""
+                INSERT INTO paper_month_end_books VALUES (?, ?, ?, CAST(? AS jsonb))
+                ON CONFLICT (month_start, asset) DO UPDATE
+                SET observed_at = excluded.observed_at, bids = excluded.bids
+                WHERE excluded.observed_at >= paper_month_end_books.observed_at
+            """.trimIndent()).params(next, asset, book.time, mapper.writeValueAsString(book.bids)).update()
+        }
+    }
+
+    fun opening(month: LocalDate): ValuationBooks {
+        val bids = jdbc.sql("SELECT asset, bids FROM paper_month_end_books WHERE month_start = ?")
+            .param(month).query { row, _ ->
+                row.getString("asset") to mapper.readValue<List<Level>>(row.getString("bids"))
+            }.list().toMap()
+        return ValuationBooks(bids)
+    }
+}
+
+data class PositionView(
+    val balance: BalanceView, val averageCostKrw: String?, val valueKrw: String?,
+    val profitKrw: String?, val returnPct: String?,
+)
+
+data class PortfolioView(
+    val cashKrw: String, val totalKrw: String?, val profitKrw: String?, val returnPct: String?,
+    val feesKrw: String, val feesUsdt: String, val positions: List<PositionView>, val asOf: Instant,
+)
+
+private fun percent(profit: BigDecimal?, cost: BigDecimal): String? =
+    profit?.takeIf { cost.signum() > 0 }?.movePointRight(2)?.divide(cost, 4, RoundingMode.HALF_UP)?.decimalText()
+
+@Service
+class PaperPortfolio(
+    private val accounts: PaperBalances, private val feed: ValuationFeed, private val jdbc: JdbcClient,
+    private val clock: Clock,
+) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun view(member: UUID): PortfolioView {
+        val balances = accounts.forMember(member)
+        val cash = balances.single { it.asset == "KRW" }.quantity
+        val assets = balances.filter { it.asset != "KRW" }
+        val now = clock.instant()
+        val books = feed.capture(assets.map { it.asset }.toSet(), now)
+        val total = books.liquidation(assets)?.plus(cash)
+        val profit = total?.minus(INITIAL_KRW)
+        val fees = jdbc.sql("""
+            SELECT coalesce(sum((receipt->>'feeKrw')::numeric), 0), coalesce(sum((receipt->>'feeUsdt')::numeric), 0)
+            FROM paper_orders WHERE member_id = ? AND filled
+        """.trimIndent()).param(member).query { row, _ ->
+            row.getBigDecimal(1).decimalText() to row.getBigDecimal(2).decimalText()
+        }.single()
+        val positions = assets.map { balance ->
+            val value = books.liquidation(listOf(balance))
+            val gain = value?.minus(balance.costKrw)
+            val average = balance.quantity.takeIf { it.signum() > 0 }?.let { balance.costKrw.average(it) }
+            PositionView(balance.view(), average?.decimalText(), value?.decimalText(), gain?.decimalText(),
+                percent(gain, balance.costKrw))
+        }
+        return PortfolioView(cash.decimalText(), total?.decimalText(), profit?.decimalText(), percent(profit, INITIAL_KRW),
+            fees.first, fees.second, positions, now)
+    }
+}

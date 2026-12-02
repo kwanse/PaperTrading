@@ -37,7 +37,16 @@ class PaperTradingTest {
         @Container @JvmStatic val postgres = PostgreSQLContainer<Nothing>("postgres:17-alpine")
     }
 
-    private val clock = Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), ZoneOffset.UTC)
+    private val clock = object : Clock() {
+        @Volatile var now: Instant = Instant.EPOCH
+        override fun getZone() = ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId) = Clock.fixed(now, zone)
+        override fun instant() = now
+    }
+    private lateinit var feed: ValuationFeed
+    private lateinit var portfolio: PaperPortfolio
+    private lateinit var rankings: InvestorRankings
+    private lateinit var transactions: TransactionTemplate
     private val market = LiveMarket()
     private lateinit var jdbc: JdbcClient
     private lateinit var balances: PaperBalances
@@ -51,11 +60,18 @@ class PaperTradingTest {
         balances = PaperBalances(jdbc)
         val catalog = Mockito.mock(MarketCatalog::class.java)
         Mockito.`when`(catalog.contains("BTCUSDT")).thenReturn(true)
-        orders = PaperOrders(jdbc, balances, TradingQuotes(market, catalog, clock),
-            TransactionTemplate(DataSourceTransactionManager(source)), jacksonObjectMapper().findAndRegisterModules(), clock)
+        val mapper = jacksonObjectMapper().findAndRegisterModules()
+        transactions = TransactionTemplate(DataSourceTransactionManager(source))
+        orders = PaperOrders(jdbc, balances, TradingQuotes(market, catalog, clock), transactions, mapper, clock)
+        feed = ValuationFeed(market, jdbc, mapper, clock)
+        portfolio = PaperPortfolio(balances, feed, jdbc, clock)
+        rankings = InvestorRankings(jdbc, feed, clock, mapper)
     }
 
     @BeforeEach fun account() {
+        clock.now = Instant.parse("2026-12-02T00:00:00Z")
+        market.disconnectFx()
+        jdbc.sql("TRUNCATE paper_month_end_books, paper_rankings").update()
         jdbc.sql("DELETE FROM members").update()
         member = jdbc.sql("INSERT INTO members(login_id,password_hash,nickname) VALUES ('user','hash','별') RETURNING member_id")
             .query(UUID::class.java).single()
@@ -102,6 +118,45 @@ class PaperTradingTest {
         assertThat(quantity("BTC")).isEqualByComparingTo("0")
         assertThat(balances.forMember(member).single { it.asset == "BTC" }.realizedKrw)
             .isEqualByComparingTo("-2798.6")
+    }
+
+    @Test fun `rankings value carryover holdings at Seoul month start and preserve realized profit`() {
+        clock.now = Instant.parse("2026-11-30T14:59:55Z")
+        market.disconnectFx()
+        market.putFxBook(book("1400"))
+        market.symbol("BTCUSDT").put(book("100000"))
+        submit("USDT", Side.BUY, "1000")
+        submit("BTC", Side.BUY, "0.01")
+        feed.subscribeHoldings()
+        clock.now = Instant.parse("2026-11-30T14:59:59Z")
+        market.symbol("BTCUSDT").put(book("110000"))
+        feed.saveClosingBids()
+
+        clock.now = Instant.parse("2026-12-01T00:00:00Z")
+        market.putFxBook(book("1400"))
+        market.symbol("BTCUSDT").put(book("120000"))
+        assertThat(portfolio.view(member).profitKrw).isEqualTo("276641.68")
+        submit("BTC", Side.SELL, "0.00999")
+        rankings.refresh()
+        assertThat(rankings.view("BTC", RankingPeriod.MONTH, RankingBasis.REALIZED).rows.single().profitKrw)
+            .isEqualTo("276641.68")
+        assertThat(rankings.view("*", RankingPeriod.MONTH, RankingBasis.TOTAL).rows.single().profitKrw)
+            .isEqualTo("139720.14")
+        assertThat(portfolio.view(member).feesKrw).isEqualTo("3078.32")
+        clock.now = clock.instant().plusSeconds(60)
+        rankings.refresh()
+        assertThat(rankings.view("*", RankingPeriod.MONTH, RankingBasis.TOTAL).stale).isTrue()
+    }
+
+    @Test fun `rollback does not leave a fee, receipt or debit behind`() {
+        transactions.executeWithoutResult {
+            submit("USDT", Side.BUY, "1000")
+            submit("BTC", Side.BUY, "0.01")
+            it.setRollbackOnly()
+        }
+        assertThat(quantity("KRW")).isEqualByComparingTo("10000000")
+        assertThat(orders.history(member)).isEmpty()
+        assertThat(portfolio.view(member).feesKrw).isEqualTo("0")
     }
 
     private fun <T> concurrent(action: () -> T): List<T> {
