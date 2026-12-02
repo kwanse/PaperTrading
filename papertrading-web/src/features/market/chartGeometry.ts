@@ -75,13 +75,14 @@ export function zoomPriceRange(range: PriceRange, options: { factor: number; anc
   const minimumSpan = Math.max(Math.abs(anchor) * 1e-9, 1e-12);
   const maximumSpan = Math.max(Math.abs(anchor) * 10000, 1);
   const nextSpan = Math.max(minimumSpan, Math.min(maximumSpan, span * options.factor));
-  const maximum = anchor + fraction * nextSpan;
-  return { minimum: maximum - nextSpan, maximum };
+  const minimum = Math.max(0, anchor - (1 - fraction) * nextSpan);
+  return { minimum, maximum: minimum + nextSpan };
 }
 
 export function panPriceRange(range: PriceRange, distance: number): PriceRange {
-  const offset = distance / chartLayout.plotHeight * (range.maximum - range.minimum);
-  return { minimum: range.minimum + offset, maximum: range.maximum + offset };
+  const span = range.maximum - range.minimum;
+  const minimum = Math.max(0, range.minimum + distance / chartLayout.plotHeight * span);
+  return { minimum, maximum: minimum + span };
 }
 
 export function priceMarkerPosition(price: number, range: PriceRange) {
@@ -117,7 +118,7 @@ export function getPriceRange(candles: Candle[], markerPrice?: number): PriceRan
   const high = Math.max(markerPrice ?? -Infinity, ...candles.map((bar) => bar.high));
   const low = Math.min(markerPrice ?? Infinity, ...candles.map((bar) => bar.low));
   const padding = Math.max((high - low) * 0.1, high * 0.0001, 1e-8);
-  return { maximum: high + padding, minimum: low - padding };
+  return { maximum: high + padding, minimum: Math.max(0, low - padding) };
 }
 
 export function splitCandleSegments(candles: Candle[], interval: ChartInterval) {

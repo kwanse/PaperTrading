@@ -281,3 +281,20 @@ test('time and price axes have separate hit areas from the draggable plot', () =
   assert.equal(chartRegion({ x: 800, y: 100 }), null);
   assert.equal(chartRegion({ x: 100, y: 400 }), null);
 });
+
+test('auto fit, manual zoom and pan stop at zero without collapsing the price axis', () => {
+  const penny = { ...bar(latestTime), open: 1e-10, close: 1e-10, high: 2e-10, low: 1e-10 };
+  const auto = getPriceRange([penny]);
+  assert.equal(auto.minimum, 0);
+  assert.ok(auto.maximum > penny.high);
+
+  const zoomed = zoomPriceRange({ minimum: 1, maximum: 3 }, { factor: 10, anchorY: chartLayout.plotTop });
+  assert.deepEqual(zoomed, { minimum: 0, maximum: 20 });
+  const panned = panPriceRange({ minimum: 1, maximum: 3 }, -10 * chartLayout.plotHeight);
+  assert.deepEqual(panned, { minimum: 0, maximum: 2 });
+  const scale = latestScale([penny], '1s');
+  const bottom = { x: chartLayout.candleInset, y: chartLayout.plotTop + chartLayout.plotHeight };
+  for (const range of [auto, zoomed, panned]) {
+    assert.equal(getChartCursor(bottom, { scale, range })?.price, 0);
+  }
+});
