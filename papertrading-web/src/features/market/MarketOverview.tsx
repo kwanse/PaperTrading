@@ -2,9 +2,10 @@ import { ArrowDownUp, ArrowUpRight, Flame, Star, TrendingUp } from 'lucide-react
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { MarketAsset } from './market';
+import { MarketSearchField } from '../market-search/MarketSearchField';
 import { searchMarkets } from '../market-search/searchMarkets';
 import type { TradingDemo } from '../trading/useTradingDemo';
-import { Change, CoinIdentity, CoinIcon, FavoriteButton, SearchField, Sparkline } from '../../shared/ui';
+import { Change, CoinIdentity, CoinIcon, FavoriteButton, Sparkline } from '../../shared/ui';
 import { formatPrice, formatMarketVolume } from '../../shared/format';
 import type { Currency } from './liveProtocol';
 
@@ -57,7 +58,7 @@ export function MarketOverview({ demo, assets = demo.coins, currency = 'KRW', li
           onClick={() => setFilter('favorites')}><Star size={14} /> 관심 종목</button>
         <button className={filter === 'gainers' ? 'active' : ''} aria-pressed={filter === 'gainers'}
           onClick={() => setFilter('gainers')}>상승 종목</button>
-      </div><SearchField value={query} onChange={setQuery} /></div>
+      </div><MarketSearchField query={query} onQueryChange={setQuery} matches={matches} /></div>
       <div className="table-scroll"><table className="data-table market-table"><thead><tr>
         <th><span className="sr-only">관심 종목</span></th><th>종목명</th>
         {(['price', 'change', 'volume'] as const).map((key) => <th key={key}
