@@ -12,7 +12,9 @@ import type { Currency } from '../features/market/liveProtocol';
 import { formatMarketVolume, formatPrice } from '../shared/format';
 import { Change, CoinIcon } from '../shared/ui';
 
-export function LiveTradePage() {
+import { LiveOrderForm, type TradingSession } from '../features/trading/LiveOrderForm';
+
+export function LiveTradePage({ session }: { session: TradingSession }) {
   const { symbol = 'BTC' } = useParams();
   const [currency, setCurrency] = useCurrency();
   const coin = marketAsset(symbol);
@@ -21,11 +23,13 @@ export function LiveTradePage() {
       parent={{ to: '/markets', label: '마켓' }} statusLabel={`바이낸스 · ${currency}`} />
     <div className="live-market-toolbar"><Link to="/markets">← 전체 마켓</Link>
       <CurrencySwitch value={currency} onChange={setCurrency} /></div>
-    <MarketDetail key={`${symbol}-${currency}`} coin={coin} currency={currency} />
+    <MarketDetail key={`${symbol}-${currency}`} coin={coin} currency={currency} session={session} />
   </>;
 }
 
-function MarketDetail({ coin, currency }: { coin: MarketAsset; currency: Currency }) {
+function MarketDetail({ coin, currency, session }: {
+  coin: MarketAsset; currency: Currency; session: TradingSession;
+}) {
   const [interval, setInterval] = useState<ChartInterval>('1H');
   const selection = { symbol: `${coin.symbol}USDT`, currency, interval };
   const feed = useMarketFeed(selection);
@@ -72,9 +76,7 @@ function MarketDetail({ coin, currency }: { coin: MarketAsset; currency: Currenc
       {feed.historyError && <p className="market-footnote negative" role="alert">{feed.historyError}</p>}
       {incomplete && <p className="market-footnote">진행 중이거나 일부 구간을 복구 중인 봉이 포함되어 있습니다.</p>}
       {hasGaps && <p className="market-footnote">아직 복구되지 않은 시간 구간이 있습니다. 수집된 캔들만 표시합니다.</p>}
-      <section className="panel live-account-note"><h2>모의투자 주문</h2>
-        <p>실시간 시세에 맞춘 주문·잔고 기능을 준비 중입니다.</p>
-        <Link to="/portfolio">기존 연습용 자산 보기 →</Link></section>
+      <LiveOrderForm asset={coin.symbol} session={session} />
     </div><div className="live-market-depth">
       <LiveOrderBook book={frame?.book ?? null} currentPrice={currentPrice} symbol={coin.symbol} currency={currency} />
       <RecentTrades trades={frame?.trades ?? []} symbol={coin.symbol} currency={currency} /></div></div>

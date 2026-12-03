@@ -5,6 +5,11 @@ import { DemoNotice, Footer, Header } from './components/AppShell';
 import { MemberPage } from './features/member/MemberPage';
 import { useMemberSession } from './features/member/useMemberSession';
 import { useTradingDemo } from './features/trading/useTradingDemo';
+import { isLiveMarket } from './features/market/useMarketFeed';
+import { decimal, usePaperQuery, type Portfolio } from './features/trading/paperApi';
+import { InvestorRankingsPage } from './pages/InvestorRankingsPage';
+import { PaperPortfolioPage } from './pages/PaperPortfolioPage';
+import { formatMoney } from './shared/format';
 import { MarketsPage } from './pages/MarketsPage';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { TradePage } from './pages/TradePage';
@@ -17,6 +22,11 @@ function LegacyTradeRedirect() {
 export default function App() {
   const demo = useTradingDemo();
   const session = useMemberSession();
+  const [revision, setRevision] = useState(0);
+  const loginId = session.member?.loginId;
+  const portfolio = usePaperQuery<Portfolio>(isLiveMarket && loginId ? '/api/trading/portfolio' : null, loginId, revision);
+  const trading = { loginId, portfolio: portfolio.value, refresh: () => setRevision(value => value + 1) };
+  const cash = isLiveMarket ? decimal(portfolio.value?.cashKrw) : formatMoney(demo.account.cash);
   const [toast, setToast] = useState('');
   useEffect(() => {
     if (!toast) return;
@@ -25,14 +35,17 @@ export default function App() {
   }, [toast]);
 
   return <div className="app-shell"><a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
-    <Header cash={demo.account.cash} nickname={session.member?.nickname} /><DemoNotice />
+    <Header cash={cash} nickname={session.member?.nickname} /><DemoNotice />
     <main id="main-content" className="main-content"><Routes>
       <Route path="/" element={<Navigate to="/markets" replace />} />
       <Route path="/trade/:symbol?" element={<LegacyTradeRedirect />} />
       <Route path="/markets" element={<MarketsPage demo={demo} />} />
       <Route path="/markets/trading-data" element={<MarketsPage demo={demo} />} />
-      <Route path="/markets/:symbol" element={<TradePage demo={demo} onSuccess={setToast} />} />
-      <Route path="/portfolio" element={<PortfolioPage demo={demo} />} />
+      <Route path="/markets/:symbol" element={<TradePage session={trading} demo={demo} onSuccess={setToast} />} />
+      <Route path="/portfolio" element={isLiveMarket
+        ? <PaperPortfolioPage session={trading} revision={revision} error={portfolio.error} />
+        : <PortfolioPage demo={demo} />} />
+      {isLiveMarket && <Route path="/rankings" element={<InvestorRankingsPage />} />}
       <Route path="/member" element={<MemberPage mode="login" session={session} />} />
       <Route path="/member/signup" element={<MemberPage key="signup" mode="signup" session={session} />} />
       <Route path="*" element={<div className="not-found"><h1>페이지를 찾을 수 없습니다.</h1>

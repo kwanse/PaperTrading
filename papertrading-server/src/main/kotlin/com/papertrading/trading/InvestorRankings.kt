@@ -76,6 +76,10 @@ class InvestorRankings(
         """.trimIndent()).params(scope, period, at.atOffset(ZoneOffset.UTC), mapper.writeValueAsString(values)).update()
     }
 
+    fun assets(): List<String> =
+        jdbc.sql("SELECT DISTINCT asset FROM paper_balances WHERE asset <> 'KRW' ORDER BY asset")
+            .query(String::class.java).list()
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun view(scope: String, period: RankingPeriod, basis: RankingBasis): RankingView {
         val now = clock.instant()

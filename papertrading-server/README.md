@@ -173,3 +173,20 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 [Binance public data](https://github.com/binance/binance-public-data),
 [Upbit 초봉 REST](https://docs.upbit.com/kr/reference/list-candles-seconds),
 [Upbit 캔들 WebSocket](https://docs.upbit.com/kr/reference/websocket-candle).
+
+## 모의 계좌·주문
+
+로그인 세션으로 `GET /api/trading/portfolio`와 `GET /api/trading/orders`를 조회합니다.
+`POST /api/trading/preview`에는 `asset`, `side`(BUY/SELL), `quantity`(소수점 8자리까지의 문자열)를 보냅니다.
+`POST /api/trading/orders`에는 같은 필드에 UUID인 `requestId`를 추가합니다. 같은 요청의 재전송은
+최초 결과를 반환합니다. 체결·거절은 응답의 `filled`와 `message`로 확인합니다.
+
+`USDT` 주문은 업비트 USDT/KRW 호가로 전환하며 수수료는 0%입니다. 코인 주문은 바이낸스
+현물 호가로 전량을 체결하고 수령 자산에서 0.10%를 차감합니다. 10초를 초과한 호가나 깊이 부족으로
+전량을 평가할 수 없는 주문은 거절합니다. 거래소 지갑·주문 API는 사용하지 않습니다.
+
+`GET /api/trading/rankings`의 `scope`는 전체(별표) 또는 종목, `period`는 LIFETIME/MONTH,
+`basis`는 REALIZED/TOTAL입니다. 보유분 포함 순위는 5초마다 동일 시점의 호가로 평가합니다.
+한국시간 월초 포지션은 체결 당시의 잔액 기록에서 복원합니다. 월 경계 직전의 유효한 매수 호가를
+저장해 같은 기준으로 평가합니다. 평가가 불가능한 범위는 마지막 유효한 순위와 시각을 제공합니다.
+월초 호가가 누락되어 이전 보유분을 평가할 수 없으면 해당 월의 보유분 포함 순위를 보류합니다.

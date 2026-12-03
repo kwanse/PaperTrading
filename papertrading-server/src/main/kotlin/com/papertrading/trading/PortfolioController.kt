@@ -11,6 +11,9 @@ class PortfolioController(private val portfolio: PaperPortfolio, private val ran
     @GetMapping("/api/trading/portfolio")
     fun portfolio(request: HttpServletRequest) = portfolio.view(request.requireMemberId())
 
+    @GetMapping("/api/trading/ranking-assets")
+    fun assets() = rankings.assets()
+
     @GetMapping("/api/trading/rankings")
     fun rankings(
         @RequestParam(defaultValue = "*") scope: String,
