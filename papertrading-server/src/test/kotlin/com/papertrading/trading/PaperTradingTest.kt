@@ -148,6 +148,48 @@ class PaperTradingTest {
         assertThat(rankings.view("*", RankingPeriod.MONTH, RankingBasis.TOTAL).stale).isTrue()
     }
 
+    @Test fun `a quote expiring while waiting for the account lock cannot debit the account`() {
+        Executors.newSingleThreadExecutor().use { pool ->
+            val waiting = transactions.execute {
+                jdbc.sql("SELECT member_id FROM paper_balances WHERE member_id = ? FOR UPDATE")
+                    .param(member).query(UUID::class.java).single()
+                val order = pool.submit(Callable { submit("USDT", Side.BUY, "10") })
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!jdbc.sql("""
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE wait_event_type = 'Lock' AND query LIKE '%paper_balances%FOR UPDATE%')
+                """.trimIndent()).query(Boolean::class.java).single()) {
+                    check(System.nanoTime() < deadline) { "주문이 계좌 잠금에 도달하지 않았습니다." }
+                    // PostgreSQL pins statistics for a transaction until its snapshot is cleared.
+                    jdbc.sql("SELECT pg_stat_clear_snapshot()").query { _, _ -> true }.single()
+                    Thread.sleep(10)
+                }
+                clock.now = clock.instant().plusSeconds(11)
+                order
+            }!!
+            assertThat(waiting.get(5, TimeUnit.SECONDS).message).contains("만료")
+            assertThat(quantity("KRW")).isEqualByComparingTo("10000000")
+        }
+    }
+
+    @Test fun `partial sale and holding tether assign FX profit to tether only once`() {
+        submit("USDT", Side.BUY, "1000")
+        submit("BTC", Side.BUY, "0.005")
+        market.putFxBook(book("1500"))
+        submit("BTC", Side.SELL, "0.002")
+        val account = portfolio.view(member)
+        val bitcoin = account.positions.single { it.balance.asset == "BTC" }
+        val tether = account.positions.single { it.balance.asset == "USDT" }
+        assertThat(bitcoin.balance.quantity).isEqualTo("0.002995")
+        assertThat(account.profitKrw!!.toBigDecimal()).isEqualByComparingTo(
+            bitcoin.profitKrw!!.toBigDecimal() + bitcoin.balance.realizedKrw.toBigDecimal()
+                + tether.profitKrw!!.toBigDecimal() + tether.balance.realizedKrw.toBigDecimal()
+        )
+        rankings.refresh()
+        assertThat(rankings.view("BTC", RankingPeriod.LIFETIME, RankingBasis.REALIZED).rows.single().profitKrw)
+            .isEqualTo(bitcoin.balance.realizedKrw)
+    }
+
     @Test fun `rollback does not leave a fee, receipt or debit behind`() {
         transactions.executeWithoutResult {
             submit("USDT", Side.BUY, "1000")
