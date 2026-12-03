@@ -1,6 +1,7 @@
 import { ArrowUpRight, ChevronRight, FlaskConical, HelpCircle, Paperclip, Wallet, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
+import { MarketSearchField } from '../features/market-search/MarketSearchField';
 import { formatMoney } from '../shared/format';
 
 const navigation = [
@@ -19,6 +20,7 @@ export function Header({ cash, nickname }: { cash: number; nickname?: string }) 
     <nav className="main-nav" aria-label="주 메뉴">
       {navigation.map((item) => <NavLink key={item.to} to={item.to}
         className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>{item.label}</NavLink>)}
+      <MarketSearchField />
     </nav>
     <div className="header-account">
       <span className="demo-pill"><FlaskConical size={13} /> 모의투자</span>

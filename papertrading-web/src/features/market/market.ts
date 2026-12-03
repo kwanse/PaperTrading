@@ -1,3 +1,5 @@
+import { marketNames } from '../market-search/marketNames.ts';
+
 export interface MarketAsset {
   symbol: string;
   name: string;
@@ -65,12 +67,8 @@ export function findCoin(symbol: string) {
 export function marketAsset(symbol: string): MarketAsset {
   const known = findCoin(symbol);
   if (known) return known;
-  return { symbol, name: symbol, englishName: symbol, mark: Array.from(symbol)[0], color: '#537899' };
-}
-
-export function matchesCoin(coin: MarketAsset, query: string) {
-  const normalized = query.trim().toLowerCase();
-  return `${coin.symbol} ${coin.name} ${coin.englishName}`.toLowerCase().includes(normalized);
+  const [name, englishName] = marketNames.get(symbol) ?? [symbol, symbol];
+  return { symbol, name, englishName, mark: Array.from(symbol)[0], color: '#537899' };
 }
 
 export const chartIntervals = ['1s', '15m', '1H', '4H', '1D', '1W'] as const;
