@@ -1,5 +1,5 @@
-import { Search, Star } from 'lucide-react';
-import type { CSSProperties, InputHTMLAttributes } from 'react';
+import { Star } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import type { MarketAsset } from '../features/market/market';
 import { formatPercent } from './format';
 
@@ -28,18 +28,6 @@ export function FavoriteButton({ symbol, selected, onToggle }: {
   return <button type="button" className={`icon-button favorite ${selected ? 'selected' : ''}`}
     aria-label={`${symbol} 관심 종목 ${selected ? '해제' : '추가'}`} aria-pressed={selected}
     onClick={() => onToggle(symbol)}><Star size={15} /></button>;
-}
-
-type SearchFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & {
-  value: string;
-  onChange: (value: string) => void;
-};
-
-export function SearchField({ value, onChange, ...inputProps }: SearchFieldProps) {
-  return <label className="search-field"><Search size={16} aria-hidden="true" />
-    <input {...inputProps} aria-label="코인 검색" placeholder="코인명 또는 심볼 검색" value={value}
-      onChange={(event) => onChange(event.target.value)} />
-  </label>;
 }
 
 export function Sparkline({ positive = true, seed = 0 }: { positive?: boolean; seed?: number }) {

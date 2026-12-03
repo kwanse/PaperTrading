@@ -2,19 +2,15 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import type { TradingDemo } from '../trading/useTradingDemo';
-import { searchMarkets } from '../market-search/searchMarkets';
-import { Change, CoinIcon, FavoriteButton, SearchField } from '../../shared/ui';
+import { Change, CoinIcon, FavoriteButton } from '../../shared/ui';
 import { formatMoney } from '../../shared/format';
 
 export function MarketSidebar({ demo, selected }: { demo: TradingDemo; selected: string }) {
-  const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const coins = searchMarkets(demo.coins, query, 'KRW')
-    .filter(coin => !favoritesOnly || demo.favorites.includes(coin.symbol));
+  const coins = demo.coins.filter(coin => !favoritesOnly || demo.favorites.includes(coin.symbol));
 
   return <aside className="panel market-sidebar" aria-label="종목 목록">
     <div className="sidebar-title"><h2>마켓</h2><Link to="/markets">전체 보기 <ArrowUpRight size={13} /></Link></div>
-    <SearchField value={query} onChange={setQuery} />
     <div className="line-tabs" aria-label="종목 필터">
       <button className={!favoritesOnly ? 'active' : ''} aria-pressed={!favoritesOnly}
         onClick={() => setFavoritesOnly(false)}>원화 <span>KRW</span></button>
@@ -35,7 +31,7 @@ export function MarketSidebar({ demo, selected }: { demo: TradingDemo; selected:
         </Link>
       </div>)}
       {coins.length === 0 && <div className="empty-state">
-        {favoritesOnly ? '관심 종목을 추가해보세요.' : '검색 결과가 없습니다.'}
+        {favoritesOnly ? '관심 종목을 추가해보세요.' : '표시할 종목이 없습니다.'}
       </div>}
     </div>
     <div className="sidebar-bottom"><span>시장의 흐름을 읽는 첫걸음</span><strong>작은 연습이, 큰 경험으로.</strong>
