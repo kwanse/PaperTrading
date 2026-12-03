@@ -74,7 +74,7 @@ test('KRW prices use the frame conversion and update when the rate changes witho
 test('an exchange ticker outside the demo list retains its symbol and actual quote', () => {
   const coin = tickerCoin({ ...ticker(0.25, 1000), symbol: '币安人生USDT' });
   assert.equal(coin.symbol, '币安人生');
-  assert.equal(coin.name, '币安人生');
+  assert.equal(coin.name, '바이낸스 라이프');
   assert.equal(coin.price, 0.25);
 });
 

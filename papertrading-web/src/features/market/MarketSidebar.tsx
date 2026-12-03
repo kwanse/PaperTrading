@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
 import type { TradingDemo } from '../trading/useTradingDemo';
-import { matchesCoin } from './market';
+import { searchMarkets } from '../market-search/searchMarkets';
 import { Change, CoinIcon, FavoriteButton, SearchField } from '../../shared/ui';
 import { formatMoney } from '../../shared/format';
 
 export function MarketSidebar({ demo, selected }: { demo: TradingDemo; selected: string }) {
   const [query, setQuery] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const coins = demo.coins.filter((coin) => matchesCoin(coin, query)
-    && (!favoritesOnly || demo.favorites.includes(coin.symbol)));
+  const coins = searchMarkets(demo.coins, query, 'KRW')
+    .filter(coin => !favoritesOnly || demo.favorites.includes(coin.symbol));
 
   return <aside className="panel market-sidebar" aria-label="종목 목록">
     <div className="sidebar-title"><h2>마켓</h2><Link to="/markets">전체 보기 <ArrowUpRight size={13} /></Link></div>

@@ -39,7 +39,7 @@ function LiveOverview({ demo, currency, rankings }: {
 }) {
   const { frame, connection } = useMarketOverview(currency);
   const coins = (frame?.tickers ?? []).map(tickerCoin);
-  const assets = frame?.symbols?.map(assetForPair) ?? coins;
+  const assets = frame?.symbols.map(assetForPair) ?? [];
   return <>
     <MarketConnection connection={connection} status={frame?.status} rate={frame?.rate} currency={currency} />
     {assets.length === 0 ? <section className="panel chart-empty" role="status">

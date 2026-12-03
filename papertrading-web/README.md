@@ -43,6 +43,17 @@ Top Losers는 음수 등락률 오름차순입니다. 해당 조건에 맞는 �
 기존 `/trade`는 `/markets`로, `/trade/BTC` 같은 종목 주소는 `/markets/BTC`로 이동합니다.
 차트 위에 마우스를 올리면 오른쪽 축에 해당 위치의 가격, 아래 축에 봉 시작 시각(KST)이 표시됩니다.
 
+## 코인 검색
+
+검색 범위는 서버의 마켓 개요에 포함된 수집 거래쌍 목록입니다. 각 거래쌍에
+`src/features/market-search/marketNames.ts`의 한글명·영문명·별칭을 연결합니다.
+원화로 시세를 표시해도 실제 거래쌍인 `BTC/USDT`로 검색할 수 있습니다.
+
+한글명은 같은 자산으로 확인한 업비트·빗썸 표기와 바이낸스 자산명의 한글 표기를 사용합니다.
+거래소마다 같은 심볼이 다른 자산을 뜻할 수 있으므로 신규 종목은 자산명까지 대조합니다.
+서버 실행 중 `npm run check:market-names`로 누락을 확인할 수 있습니다.
+저장한 `GET /api/markets/symbols` 응답으로 검사하려면 `npm run check:market-names -- symbols.json`을 실행합니다.
+
 ## 실시간 화면
 
 - 표시 통화를 USDT/KRW로 전환합니다. 원화는 업비트 테더 가격을 사용합니다.
