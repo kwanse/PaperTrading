@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDownUp, Star } from 'lucide-react';
+import { ArrowDownUp, Search, Star } from 'lucide-react';
 import { useMarketOverview } from './useMarketFeed';
-import { marketAsset, matchesCoin } from './market';
+import { marketAsset } from './market';
+import { matchesMarket } from '../market-search/searchMarkets';
 import type { Currency, Ticker } from './liveProtocol';
 import { usePaperQuery } from '../trading/paperApi';
 import type { TradingDemo } from '../trading/useTradingDemo';
-import { Change, FavoriteButton, SearchField } from '../../shared/ui';
+import { Change, FavoriteButton } from '../../shared/ui';
 import { formatMarketVolume, formatPrice } from '../../shared/format';
 
 interface WonPair { symbol: string; name: string; ticker: Ticker | null }
@@ -20,12 +21,13 @@ interface Props {
   demo: Pick<TradingDemo, 'favorites' | 'toggleFavorite'>;
   compact?: boolean;
   selected?: string;
+  initialQuery?: string;
 }
 
-export function ExchangeMarketList({ won, demo, compact = false, selected }: Props) {
+export function ExchangeMarketList({ won, demo, compact = false, selected, initialQuery = '' }: Props) {
   const navigate = useNavigate();
   const { frame, connection } = useMarketOverview('KRW');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [filter, setFilter] = useState<'all' | 'favorites' | 'gainers'>('all');
   const [sort, setSort] = useState<{ field: 'volume' | 'price' | 'change'; ascending: boolean }>({
     field: 'volume', ascending: false,
@@ -43,7 +45,7 @@ export function ExchangeMarketList({ won, demo, compact = false, selected }: Pro
     return Array.from(pairs, ([asset, { market, name, ticker }]) => {
       const coin = marketAsset(asset);
       return { coin: { ...coin, name: name ?? coin.name }, market, ticker };
-    }).filter(({ coin, ticker }) => matchesCoin(coin, query)
+    }).filter(({ coin, market, ticker }) => matchesMarket(coin, query, market)
       && (filter !== 'favorites' || demo.favorites.includes(coin.symbol))
       && (filter !== 'gainers' || (ticker?.change ?? 0) > 0))
       .sort((a, b) => {
@@ -53,7 +55,9 @@ export function ExchangeMarketList({ won, demo, compact = false, selected }: Pro
   }, [frame, won.value, query, filter, sort, demo.favorites]);
 
   return <section className={'panel pair-list market-KRW' + (compact ? ' pair-sidebar' : '')} aria-label="종목 목록">
-    <div className="pair-search"><SearchField value={query} onChange={setQuery} />
+    <div className="pair-search"><label className="search-field"><Search size={16} aria-hidden="true" />
+      <input aria-label="목록 내 코인 검색" placeholder="코인명 또는 심볼 검색" value={query}
+        onChange={event => setQuery(event.target.value)} /></label>
       <button title="관심 종목" aria-label="관심 종목만 보기" aria-pressed={filter === 'favorites'}
         onClick={() => setFilter(filter === 'favorites' ? 'all' : 'favorites')}><Star size={15} /></button>
       {!compact && <button aria-pressed={filter === 'gainers'}

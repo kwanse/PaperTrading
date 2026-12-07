@@ -1,10 +1,10 @@
 import { ArrowDownUp, ArrowUpRight, Flame, Star, TrendingUp } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { MarketAsset } from './market';
-import { matchesCoin } from './market';
+import { searchMarkets } from '../market-search/searchMarkets';
 import type { TradingDemo } from '../trading/useTradingDemo';
-import { Change, CoinIdentity, CoinIcon, FavoriteButton, SearchField, Sparkline } from '../../shared/ui';
+import { Change, CoinIdentity, CoinIcon, FavoriteButton, Sparkline } from '../../shared/ui';
 import { formatPrice, formatMarketVolume } from '../../shared/format';
 import type { Currency } from './liveProtocol';
 
@@ -14,15 +14,16 @@ type SortKey = 'volume' | 'price' | 'change';
 export function MarketOverview({ demo, assets = demo.coins, currency = 'KRW', live = false }: {
   demo: TradingDemo; assets?: MarketAsset[]; currency?: Currency; live?: boolean;
 }) {
-  const [query, setQuery] = useState('');
+  const [params] = useSearchParams();
+  const query = params.get('q') ?? '';
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<{ key: SortKey; ascending: boolean }>({ key: 'volume', ascending: false });
   const topGainer = [...demo.coins].sort((first, second) => second.change - first.change)[0];
   const byVolume = live ? [...demo.coins].sort((a, b) => b.volume - a.volume) : demo.coins;
   const featured = [byVolume[0], byVolume[1], topGainer].filter((coin) => coin !== undefined);
   const quotes = new Map(demo.coins.map((coin) => [coin.symbol, coin]));
-  const filtered = assets.filter((coin) => {
-    if (!matchesCoin(coin, query)) return false;
+  const matches = searchMarkets(assets, query, live ? 'USDT' : 'KRW');
+  const filtered = matches.filter((coin) => {
     if (filter === 'favorites') return demo.favorites.includes(coin.symbol);
     if (filter === 'gainers') return (quotes.get(coin.symbol)?.change ?? 0) > 0;
     return true;
@@ -57,7 +58,11 @@ export function MarketOverview({ demo, assets = demo.coins, currency = 'KRW', li
           onClick={() => setFilter('favorites')}><Star size={14} /> 관심 종목</button>
         <button className={filter === 'gainers' ? 'active' : ''} aria-pressed={filter === 'gainers'}
           onClick={() => setFilter('gainers')}>상승 종목</button>
-      </div><SearchField value={query} onChange={setQuery} /></div>
+      </div>
+        {query && <Link className="market-query-reset" to="/markets" aria-label={`${query} 검색 해제`}>
+          <span>{query}</span> 검색 해제
+        </Link>}
+      </div>
       <div className="table-scroll"><table className="data-table market-table"><thead><tr>
         <th><span className="sr-only">관심 종목</span></th><th>종목명</th>
         {(['price', 'change', 'volume'] as const).map((key) => <th key={key}

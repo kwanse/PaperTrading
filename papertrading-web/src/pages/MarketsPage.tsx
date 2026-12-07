@@ -1,6 +1,6 @@
 import { tickerCoin } from '../features/market/liveProtocol';
 import { BarChart3, LayoutGrid } from 'lucide-react';
-import { Link, NavLink, useMatch } from 'react-router-dom';
+import { Link, NavLink, useMatch, useSearchParams } from 'react-router-dom';
 import { PageHeading } from '../components/AppShell';
 import { MarketOverview } from '../features/market/MarketOverview';
 import { ExchangeMarketList, useWonMarkets } from '../features/market/ExchangeMarketList';
@@ -45,8 +45,10 @@ function BinanceStatistics() {
 
 function ExchangeOverview({ demo }: { demo: TradingDemo }) {
   const won = useWonMarkets();
+  const [params] = useSearchParams();
+  const query = params.get('q') ?? '';
   return <div className="exchange-home">
     <div className="exchange-heading"><h1>거래소</h1><Link to="/markets/trading-data">시장 통계 ↗</Link></div>
-    <ExchangeMarketList demo={demo} won={won} />
+    <ExchangeMarketList key={query} demo={demo} won={won} initialQuery={query} />
   </div>;
 }

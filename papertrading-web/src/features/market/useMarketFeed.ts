@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePublishSymbols } from './MarketCatalogContext';
 import { applyTradeUpdate, matchesSelection, mergeCandles } from './liveProtocol';
 import type {
   CandlePage, Currency, DetailMessage, MarketFrame, MarketOverviewFrame, MarketSelection,
@@ -165,15 +166,22 @@ async function readCandlePage({ symbol, currency, interval }: MarketSelection,
 }
 
 export function useMarketOverview(currency: Currency) {
+  const publishSymbols = usePublishSymbols();
   const [frame, setFrame] = useState<MarketOverviewFrame | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   useEffect(() => {
     if (!isLiveMarket) return;
     setFrame(null); setConnection('connecting');
-    return subscribe({ currency }, (raw) => {
+    const unsubscribe = subscribe({ currency }, (raw) => {
       const message = raw as { type: string; payload: MarketOverviewFrame };
-      if (message.type === 'overview') setFrame(message.payload);
+      if (message.type !== 'overview') return;
+      setFrame(message.payload);
+      publishSymbols?.(message.payload.symbols);
     }, setConnection);
-  }, [currency]);
+    return () => {
+      unsubscribe();
+      publishSymbols?.(null);
+    };
+  }, [currency, publishSymbols]);
   return { frame, connection };
 }

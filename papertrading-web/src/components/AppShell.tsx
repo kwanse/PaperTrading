@@ -1,6 +1,7 @@
 import { ArrowUpRight, ChevronRight, FlaskConical, HelpCircle, Paperclip, Wallet, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
+import { MarketSearchField } from '../features/market-search/MarketSearchField';
 import { isLiveMarket } from '../features/market/useMarketFeed';
 
 const navigation = [
@@ -20,6 +21,7 @@ export function Header({ cash, nickname }: { cash: string; nickname?: string }) 
     <nav className="main-nav" aria-label="주 메뉴">
       {navigation.map((item) => <NavLink key={item.to} to={item.to}
         className={({ isActive }) => isActive ? 'nav-link active' : 'nav-link'}>{item.label}</NavLink>)}
+      <MarketSearchField />
     </nav>
     <div className="header-account">
       <span className="demo-pill"><FlaskConical size={13} /> 모의투자</span>
@@ -75,7 +77,7 @@ export function Footer() {
           onClick={() => dialogRef.current?.close()}><X size={20} /></button></div>
       <h2>투자 연습, 가볍게 시작하세요.</h2>
       <p>{isLiveMarket ? '가입하면 모의 계좌에 1,000만 원이 지급됩니다.' : '가상 원화와 예시 보유 자산을 합쳐 1,000만 원으로 시작합니다.'}</p>
-      <ol><li>마켓에서 관심 있는 코인을 찾아보세요.</li><li>종목을 선택하고 상세 화면에서 시장가 주문을 해보세요.</li>
+      <ol><li>마켓에서 관심 있는 코인을 찾아보세요.</li><li>종목을 선택하고 상세 화면에서 주문을 해보세요.</li>
         <li>내 자산에서 보유 현황과 거래 내역을 확인하세요.</li></ol>
       <div className="help-note">{isLiveMarket
         ? '거래소의 USDT/KRW에서 원화로 테더를 사면 BTC/USDT에서 바로 사용할 수 있습니다. 주문창에서 마켓별 수수료를 확인하세요.'
