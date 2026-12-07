@@ -173,3 +173,33 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 [Binance public data](https://github.com/binance/binance-public-data),
 [Upbit 초봉 REST](https://docs.upbit.com/kr/reference/list-candles-seconds),
 [Upbit 캔들 WebSocket](https://docs.upbit.com/kr/reference/websocket-candle).
+
+## 모의 계좌·주문
+
+로그인 세션으로 `GET /api/trading/portfolio`와 `GET /api/trading/orders`를 조회합니다.
+`POST /api/trading/preview`에는 `asset`, `market`(KRW/USDT), `side`(BUY/SELL)와 십진 문자열 하나를 보냅니다.
+시장가 매수는 결제 통화 금액 `amount`, 매도는 코인 수량 `quantity`를 사용합니다. 기존 수량 매수도 지원합니다. USDT 결제 주문에 `amountCurrency=KRW`를 지정하면
+체결 당시 테더 원화 매수 호가를 기준으로 입력 원화 예산을 환산하여 테더 잔액에서 결제합니다.
+`amountCurrency` 생략 시 기존처럼 해당 거래쌍의 결제 통화로 해석합니다.
+`POST /api/trading/orders`에는 같은 필드에 UUID인 `requestId`를 추가합니다. 같은 요청의 재전송은
+최초 결과를 반환합니다. 체결·거절은 응답의 `filled`와 `message`로 확인합니다.
+
+`GET /api/won-markets`는 업비트 KRW 거래쌍과 시세를, `/api/won-markets/{pair}/candles`는 원화 캔들을 제공합니다.
+업비트 원화 주문은 실제 원화 호가로 체결합니다. 모의 수수료는 테더 0%, 다른 원화 종목 0.05%입니다.
+원화 매수 수수료는 주문 금액에 추가하고 매도 수수료는 원화 수령액에서 차감합니다.
+양쪽 마켓에서 거래되는 보유 자산의 평가는 바이낸스, 원화 단독 종목은 업비트 호가를 사용합니다.
+USDT 마켓의 코인 주문은 바이낸스
+현물 호가로 전량을 체결하고 수령 자산에서 0.10%를 차감합니다. 10초를 초과한 호가나 깊이 부족으로
+시장가 주문은 전량을 체결할 호가가 없으면 거절합니다. 거래소 지갑·주문 API는 사용하지 않습니다.
+
+지정가 주문은 `limitPriceKrw`를 함께 전송합니다. 바이낸스 거래쌍은 접수 시점의
+테더 원화 매수 호가로 지정가와 원화 예산을 결제 통화로 환산해 고정합니다.
+지정가 범위에서 전량을 채울 수 있으면 체결하고, 그 외에는 필요한 잔액을 예약한 뒤 미체결로 저장합니다.
+서버는 미체결 거래쌍의 호가를 구독하며, 전량 체결 또는 취소에 성공하면 예약을 해제합니다.
+`GET /api/trading/orders/{id}`에서 상태를 조회하고 `DELETE /api/trading/orders/{id}`로 취소합니다.
+
+`GET /api/trading/rankings`의 `scope`는 전체(별표) 또는 종목, `period`는 LIFETIME/MONTH,
+`basis`는 REALIZED/TOTAL입니다. 보유분 포함 순위는 5초마다 동일 시점의 호가로 평가합니다.
+한국시간 월초 포지션은 체결 당시의 잔액 기록에서 복원합니다. 월 경계 직전의 유효한 매수 호가를
+저장해 같은 기준으로 평가합니다. 평가가 불가능한 범위는 마지막 유효한 순위와 시각을 제공합니다.
+월초 호가가 누락되어 이전 보유분을 평가할 수 없으면 해당 월의 보유분 포함 순위를 보류합니다.

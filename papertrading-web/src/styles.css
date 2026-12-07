@@ -3521,3 +3521,17 @@ svg {
   .market-connection { align-items: start; flex-direction: column; gap: 8px; }
   .history-toolbar { flex-wrap: wrap; }
 }
+
+.paper-panel { padding: 24px; margin-bottom: 18px; }
+.paper-panel h2 { margin: 0 0 16px; }
+.paper-panel .line-tabs { margin-bottom: 12px; }
+.paper-panel .line-tabs button[aria-pressed="true"] { color: var(--accent, #5ed5b4); }
+.paper-panel .primary-button { width: auto; min-width: 150px; }
+.paper-panel button:disabled { opacity: .55; cursor: default; }
+.paper-terms { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 18px; }
+.paper-terms dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.paper-filters { display: flex; flex-wrap: wrap; gap: 16px; }
+.paper-filters label, .paper-field { display: grid; gap: 6px; }
+.paper-field input, .paper-filters select {
+  background: #19212d; color: #eaf1f6; border: 1px solid #526170; border-radius: 6px; padding: 9px;
+}

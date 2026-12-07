@@ -2,14 +2,15 @@ import { ArrowUpRight, ChevronRight, FlaskConical, HelpCircle, Paperclip, Wallet
 import { useRef, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { MarketSearchField } from '../features/market-search/MarketSearchField';
-import { formatMoney } from '../shared/format';
+import { isLiveMarket } from '../features/market/useMarketFeed';
 
 const navigation = [
-  { to: '/markets', label: '마켓' },
+  { to: '/markets', label: isLiveMarket ? '거래소' : '마켓' },
   { to: '/portfolio', label: '내 자산' },
+  ...(isLiveMarket ? [{ to: '/rankings', label: '투자자 랭킹' }] : []),
 ];
 
-export function Header({ cash, nickname }: { cash: number; nickname?: string }) {
+export function Header({ cash, nickname }: { cash: string; nickname?: string }) {
   return <header className="app-header">
     <NavLink to="/markets" className="brand" aria-label="Paper Trading 홈">
       <svg className="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
@@ -25,7 +26,7 @@ export function Header({ cash, nickname }: { cash: number; nickname?: string }) 
     <div className="header-account">
       <span className="demo-pill"><FlaskConical size={13} /> 모의투자</span>
       <NavLink to="/portfolio" className="wallet-link"><Wallet size={16} />
-        <span>{formatMoney(cash)} <small>KRW</small></span></NavLink>
+        <span>{cash} <small>KRW</small></span></NavLink>
       <NavLink to="/member" className="member-link" aria-label={nickname ? `${nickname} 내 계정` : '로그인'}>
         {nickname ?? '로그인'}
       </NavLink>
@@ -75,12 +76,12 @@ export function Footer() {
         <button className="icon-button" aria-label="이용 안내 닫기"
           onClick={() => dialogRef.current?.close()}><X size={20} /></button></div>
       <h2>투자 연습, 가볍게 시작하세요.</h2>
-      <p>가상 원화와 예시 보유 자산을 합쳐 1,000만 원으로 시작합니다.</p>
-      <ol><li>마켓에서 관심 있는 코인을 찾아보세요.</li><li>종목을 선택하고 상세 화면에서 시장가 주문을 해보세요.</li>
+      <p>{isLiveMarket ? '가입하면 모의 계좌에 1,000만 원이 지급됩니다.' : '가상 원화와 예시 보유 자산을 합쳐 1,000만 원으로 시작합니다.'}</p>
+      <ol><li>마켓에서 관심 있는 코인을 찾아보세요.</li><li>종목을 선택하고 상세 화면에서 주문을 해보세요.</li>
         <li>내 자산에서 보유 현황과 거래 내역을 확인하세요.</li></ol>
-      <div className="help-note">마켓은 서버에 연결되면 바이낸스 시세를 표시합니다. 원화는 업비트 테더 가격으로 환산합니다.
-        내 자산은 연습용 예시 계정이며 새로고침하면 초기화됩니다. 예시 모드의 주문 수수료는 0.05%,
-        최소 주문 금액은 5,000원입니다.</div>
+      <div className="help-note">{isLiveMarket
+        ? '거래소의 USDT/KRW에서 원화로 테더를 사면 BTC/USDT에서 바로 사용할 수 있습니다. 주문창에서 마켓별 수수료를 확인하세요.'
+        : '예시 모드의 계좌는 새로고침하면 초기화됩니다. 주문 수수료는 0.05%, 최소 주문 금액은 5,000원입니다.'}</div>
       <button className="primary-button" onClick={() => dialogRef.current?.close()}>
         연습 시작하기 <ArrowUpRight size={16} />
       </button>
