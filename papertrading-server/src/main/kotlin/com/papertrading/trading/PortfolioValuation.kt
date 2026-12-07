@@ -86,7 +86,11 @@ class ValuationFeed(
     fun subscribeHoldings() {
         val assets = jdbc.sql("SELECT DISTINCT asset FROM paper_balances WHERE quantity > 0 AND asset NOT IN ('KRW','USDT')")
             .query(String::class.java).list()
-        market.heldSymbols = assets.map { pair(key(it)) }.toSet()
+        val openPairs = jdbc.sql("""
+            SELECT DISTINCT CASE WHEN receipt->>'market' = 'KRW' THEN 'KRW-' || asset ELSE asset || 'USDT' END
+            FROM paper_open_orders JOIN paper_orders USING (member_id, request_id)
+        """.trimIndent()).query(String::class.java).list()
+        market.heldSymbols = (assets.map { pair(key(it)) } + openPairs).toSet()
     }
 
     @Scheduled(fixedDelay = 1000)
@@ -126,7 +130,7 @@ data class PositionView(
 data class PortfolioView(
     val cashKrw: String, val totalKrw: String?, val profitKrw: String?, val returnPct: String?,
     val feesKrw: String, val feesUsdt: String, val positions: List<PositionView>, val asOf: Instant,
-    val tetherBidKrw: String?,
+    val tetherBidKrw: String?, val available: Map<String, String>,
 )
 
 private fun percent(profit: BigDecimal?, cost: BigDecimal): String? =
@@ -140,6 +144,8 @@ class PaperPortfolio(
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun view(member: UUID): PortfolioView {
         val balances = accounts.forMember(member)
+        val reserved = accounts.reserved(member)
+        val available = balances.associate { it.asset to (it.quantity - (reserved[it.asset] ?: ZERO)).decimalText() }
         val cash = balances.single { it.asset == "KRW" }.quantity
         val assets = balances.filter { it.asset != "KRW" }
         val now = clock.instant()
@@ -160,6 +166,6 @@ class PaperPortfolio(
                 percent(gain, balance.costKrw), feed.valuationMarket(balance.asset))
         }
         return PortfolioView(cash.decimalText(), total?.decimalText(), profit?.decimalText(), percent(profit, INITIAL_KRW),
-            fees.first, fees.second, positions, now, books.tetherBidKrw())
+            fees.first, fees.second, positions, now, books.tetherBidKrw(), available)
     }
 }

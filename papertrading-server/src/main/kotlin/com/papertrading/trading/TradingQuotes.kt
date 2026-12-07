@@ -36,7 +36,7 @@ internal val WON_TRADING_RATE = BigDecimal("0.0005")
 
 internal fun defaultMarket(asset: String) = if (asset == "USDT") QuoteCurrency.KRW else QuoteCurrency.USDT
 
-private val decimalInput = Regex("""[0-9]{1,18}(\.[0-9]{1,8})?""")
+internal val decimalInput = Regex("""[0-9]{1,18}(\.[0-9]{1,8})?""")
 
 data class OrderTerms(
     val asset: String, val side: Side, val quantity: String? = null, val amount: String? = null,
@@ -99,20 +99,56 @@ data class QuoteView(
 
 class QuoteUnavailable(message: String) : RuntimeException(message)
 
+data class LimitTerms(val price: BigDecimal, val amount: BigDecimal?, val reserve: BigDecimal)
+
 @Component
 class TradingQuotes(private val market: LiveMarket, private val catalog: MarketCatalog, private val clock: Clock) {
-    fun capture(terms: OrderTerms): ExecutionQuote {
-        val requested = terms.requested()
+    private fun pair(terms: OrderTerms): String {
         val won = terms.market == QuoteCurrency.KRW
         val pair = if (won) "KRW-" + terms.asset else terms.asset + "USDT"
+        require(if (won) terms.asset == "USDT" || pair in catalog.wonNames else catalog.contains(pair)) {
+            "지원하지 않는 거래쌍입니다."
+        }
+        return pair
+    }
+
+    fun prepareLimit(terms: OrderTerms, priceKrw: BigDecimal): LimitTerms {
+        pair(terms)
+        val fx = if (terms.market == QuoteCurrency.KRW) BigDecimal.ONE else {
+            val book = market.fxBook()?.takeIf { it.freshAt(clock.millis()) }
+            book?.bids?.firstOrNull()?.price?.takeIf { it.signum() > 0 }
+                ?: throw QuoteUnavailable("테더 원화 환산 기준을 기다리고 있습니다.")
+        }
+        val rounding = if (terms.side == Side.BUY) RoundingMode.DOWN else RoundingMode.UP
+        val price = priceKrw.divide(fx, 24, rounding)
+        require(price.signum() > 0) { "지정가가 너무 작습니다." }
+        val requested = terms.requested()
+        val amount = terms.amount?.let {
+            if (terms.amountCurrency == terms.market) requested else requested.divide(fx, 8, RoundingMode.DOWN)
+        }
+        val gross = amount ?: (requested * price).setScale(8, RoundingMode.UP)
+        val reserve = if (terms.side == Side.SELL) requested else gross + when {
+            terms.market == QuoteCurrency.KRW && terms.asset != "USDT" ->
+                (gross * WON_TRADING_RATE).setScale(8, RoundingMode.HALF_UP)
+            else -> ZERO
+        }
+        require(reserve.signum() > 0 && (amount == null || amount.signum() > 0)) { "주문 금액이 너무 작습니다." }
+        return LimitTerms(price, amount, reserve)
+    }
+
+    fun capture(terms: OrderTerms, limit: BigDecimal? = null): ExecutionQuote {
+        val requested = terms.requested()
+        val won = terms.market == QuoteCurrency.KRW
+        val pair = pair(terms)
         val tether = won && terms.asset == "USDT"
-        require(tether || if (won) pair in catalog.wonNames else catalog.contains(pair)) { "지원하지 않는 거래쌍입니다." }
         val fx = market.fxBook() ?: throw QuoteUnavailable("테더 원화 호가를 기다리고 있습니다.")
         val book = if (tether) fx else market.symbol(pair).book() ?: throw QuoteUnavailable("종목 호가를 기다리고 있습니다.")
         val now = clock.millis()
         if (!fx.freshAt(now) || !book.freshAt(now)) throw QuoteUnavailable("호가가 만료되었습니다.")
         val buy = terms.side == Side.BUY
-        val levels = if (buy) book.asks else book.bids
+        val levels = (if (buy) book.asks else book.bids).filter {
+            limit == null || if (buy) it.price <= limit else it.price >= limit
+        }
         val fxBid = fx.bids.firstOrNull()?.price?.takeIf { it.signum() > 0 }
             ?: throw QuoteUnavailable("테더 매수 호가가 없습니다.")
         val budget = if (terms.amountCurrency == terms.market) requested

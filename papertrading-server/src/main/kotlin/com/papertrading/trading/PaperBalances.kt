@@ -31,4 +31,11 @@ class PaperBalances(private val jdbc: JdbcClient) {
         jdbc.sql("SELECT * FROM paper_balances WHERE member_id = ? ORDER BY asset")
             .param(member).query { row, _ -> readBalance(row) }.list()
             .ifEmpty { throw loginRequired() }
+
+    fun reserved(member: UUID, except: UUID? = null): Map<String, BigDecimal> =
+        jdbc.sql("""
+            SELECT reserved_asset, SUM(reserved_quantity) AS quantity FROM paper_open_orders
+            WHERE member_id = ? AND (CAST(? AS uuid) IS NULL OR request_id <> ?) GROUP BY reserved_asset
+        """.trimIndent()).params(member, except, except)
+            .query { row, _ -> row.getString("reserved_asset") to row.getBigDecimal("quantity") }.list().toMap()
 }

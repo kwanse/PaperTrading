@@ -90,6 +90,39 @@ class PaperTradingTest {
     private fun submit(asset: String, side: Side, quantity: String) = orders.submit(member, order(asset, side, quantity))
     private fun quantity(asset: String) = balances.forMember(member).single { it.asset == asset }.quantity
 
+    @Test fun `open limit reserves funds and fills only after the price crosses`() {
+        val order = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "9000000", limitPriceKrw = "1300")
+        val accepted = orders.submit(member, order)
+        assertThat(accepted.status).isEqualTo(OrderStatus.OPEN)
+        assertThat(orders.submit(member, order)).isEqualTo(accepted)
+        assertThat(portfolio.view(member).available["KRW"]).isEqualTo("1000000")
+        assertThat(orders.submit(member, order.copy(requestId = UUID.randomUUID())).status)
+            .isEqualTo(OrderStatus.REJECTED)
+        orders.matchOpenOrders()
+        assertThat(orders.result(member, order.requestId).status).isEqualTo(OrderStatus.OPEN)
+        market.putFxBook(book("1300"))
+        orders.matchOpenOrders()
+        val fill = orders.result(member, order.requestId)
+        assertThat(fill.status).isEqualTo(OrderStatus.FILLED)
+        assertThat(fill.quote?.price?.toBigDecimal()).isEqualByComparingTo("1300")
+        orders.matchOpenOrders()
+        assertThat(orders.submit(member, order)).isEqualTo(fill)
+        assertThat(balances.reserved(member)).isEmpty()
+    }
+
+    @Test fun `immediately executable limit fills and canceled limit releases its reservation`() {
+        val order = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "1400", limitPriceKrw = "1400")
+        assertThat(orders.submit(member, order).status).isEqualTo(OrderStatus.FILLED)
+        val sell = OrderRequest(UUID.randomUUID(), "USDT", Side.SELL, quantity = "1", limitPriceKrw = "1500")
+        assertThat(orders.submit(member, sell).status).isEqualTo(OrderStatus.OPEN)
+        assertThat(submit("USDT", Side.SELL, "1").status).isEqualTo(OrderStatus.REJECTED)
+        assertThat(orders.cancel(member, sell.requestId).status).isEqualTo(OrderStatus.CANCELED)
+        market.putFxBook(book("1500"))
+        orders.matchOpenOrders()
+        assertThat(orders.result(member, sell.requestId).status).isEqualTo(OrderStatus.CANCELED)
+        assertThat(submit("USDT", Side.SELL, "1").status).isEqualTo(OrderStatus.FILLED)
+    }
+
     @Test fun `won budget buys tether and the resulting balance immediately funds a bitcoin buy`() {
         val tether = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "140000")
         assertThat(orders.submit(member, tether).quote?.received).isEqualTo("100")
