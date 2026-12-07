@@ -4,7 +4,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { isLiveMarket } from '../features/market/useMarketFeed';
 
 const navigation = [
-  { to: '/markets', label: '마켓' },
+  { to: '/markets', label: isLiveMarket ? '거래소' : '마켓' },
   { to: '/portfolio', label: '내 자산' },
   ...(isLiveMarket ? [{ to: '/rankings', label: '투자자 랭킹' }] : []),
 ];
@@ -78,7 +78,7 @@ export function Footer() {
       <ol><li>마켓에서 관심 있는 코인을 찾아보세요.</li><li>종목을 선택하고 상세 화면에서 시장가 주문을 해보세요.</li>
         <li>내 자산에서 보유 현황과 거래 내역을 확인하세요.</li></ol>
       <div className="help-note">{isLiveMarket
-        ? '내 자산에서 원화로 테더를 사고, 종목 화면에서 테더로 거래하세요. 코인 거래 수수료는 0.10%입니다.'
+        ? '거래소의 USDT/KRW에서 원화로 테더를 사면 BTC/USDT에서 바로 사용할 수 있습니다. 주문창에서 마켓별 수수료를 확인하세요.'
         : '예시 모드의 계좌는 새로고침하면 초기화됩니다. 주문 수수료는 0.05%, 최소 주문 금액은 5,000원입니다.'}</div>
       <button className="primary-button" onClick={() => dialogRef.current?.close()}>
         연습 시작하기 <ArrowUpRight size={16} />

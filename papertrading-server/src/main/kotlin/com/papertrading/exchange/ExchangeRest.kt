@@ -53,6 +53,30 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
         "https://data-api.binance.vision/api/v3/trades?symbol=$symbol&limit=100", binanceGate,
     )
 
+    fun wonMarkets(): Map<String, String> = get("https://api.upbit.com/v1/market/all", upbitGate)
+        .filter { it.required("market").asText().startsWith("KRW-") }
+        .associate { it.required("market").asText() to it.required("korean_name").asText() }
+
+    fun wonCandles(pair: String, interval: Interval, before: Long?, limit: Int): List<Bar> {
+        val path = when (interval) {
+            Interval.SECOND -> "seconds"
+            Interval.FIFTEEN_MINUTES -> "minutes/15"
+            Interval.HOUR -> "minutes/60"
+            Interval.FOUR_HOURS -> "minutes/240"
+            Interval.DAY -> "days"
+            Interval.WEEK -> "weeks"
+        }
+        val cursor = before?.let { "&to=" + Instant.ofEpochMilli(it) }.orEmpty()
+        return get("https://api.upbit.com/v1/candles/$path?market=$pair&count=$limit$cursor", upbitGate).map { row ->
+            fun amount(name: String) = row.required(name).asText().toBigDecimal()
+            val time = LocalDateTime.parse(row.required("candle_date_time_utc").asText())
+                .toInstant(ZoneOffset.UTC).toEpochMilli()
+            Bar(time, amount("opening_price"), amount("high_price"), amount("low_price"), amount("trade_price"),
+                amount("candle_acc_trade_volume"), amount("candle_acc_trade_price"),
+                complete = time + interval.seconds * 1000 <= clock.millis())
+        }.sortedBy { it.time }
+    }
+
     fun rates(before: Long): List<JournalRecord> {
         val to = Instant.ofEpochMilli(before).toString()
         return get("https://api.upbit.com/v1/candles/seconds?market=KRW-USDT&count=200&to=$to", upbitGate)
@@ -73,7 +97,8 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
             gate.defer(seconds * 1000)
         }
         check(response.statusCode() == 200) { "거래소 REST HTTP ${response.statusCode()}: ${request.uri().host}" }
-        return mapper.readTree(response.body())
+        return mapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .readTree(response.body())
     }
 }
 

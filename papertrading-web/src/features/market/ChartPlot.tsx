@@ -128,7 +128,7 @@ function CandleSeries({ candles, scale, range, showCandles, priceClipId }: {
   const candleWidth = scale.spacing * 0.65;
   const maxVolume = Math.max(1e-10, ...candles.map((bar) => bar.volume));
   return <>{candles.map((bar) => {
-    const color = bar.close >= bar.open ? '#48c7a2' : '#ed6c7d';
+    const color = bar.close >= bar.open ? 'var(--positive)' : 'var(--negative)';
     const x = getCandleX(bar.time, scale);
     const openY = getPriceY(bar.open, range);
     const closeY = getPriceY(bar.close, range);

@@ -10,6 +10,7 @@ import { useChartViewport } from './useChartViewport';
 
 type Props = ({ coin: Coin; candles?: undefined } | { coin: MarketAsset; candles: Candle[] }) & {
   currency?: Currency;
+  source?: string;
   interval?: ChartInterval;
   onIntervalChange?: (interval: ChartInterval) => void;
   onLoadEarlier?: () => void;
@@ -48,8 +49,8 @@ export const PriceChart = memo(function PriceChart(props: Props) {
         </button>
       </div>
     </div>
-    <div className="chart-caption"><strong>{coin.symbol}/{currency}</strong>
-      <span>· {interval} · {props.candles ? '바이낸스' : '예시 데이터'} · KST</span></div>
+    <div className="chart-caption"><strong>{props.source ? coin.symbol + ' · 원' : coin.symbol + '/' + currency}</strong>
+      <span>· {interval} · {props.source ?? (props.candles ? '바이낸스' : '예시 데이터')} · KST</span></div>
     <ChartViewport key={`${coin.symbol}-${currency}-${interval}`} candles={candles}
       interval={interval} currency={currency} coin={coin} chartType={chartType}
       currentPrice={props.currentPrice} onLoadEarlier={props.onLoadEarlier} />

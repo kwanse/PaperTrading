@@ -34,7 +34,7 @@ export function TradePage({ demo, onSuccess, session }: {
 }) {
   const { symbol = 'BTC' } = useParams();
   const coin = demo.coins.find((item) => item.symbol === symbol);
-  if (isLiveMarket) return <LiveTradePage session={session} />;
+  if (isLiveMarket) return <LiveTradePage session={session} demo={demo} />;
   if (!coin) return <div className="not-found"><h1>지원하지 않는 종목입니다.</h1><Link to="/markets">마켓으로 돌아가기</Link></div>;
   return <>
     <PageHeading title={`${coin.name} 거래`} subtitle={`${coin.symbol}/KRW · 현물 모의투자`}

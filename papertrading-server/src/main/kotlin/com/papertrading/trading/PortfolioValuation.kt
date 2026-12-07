@@ -2,7 +2,8 @@ package com.papertrading.trading
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
-import com.papertrading.market.Book
+import com.papertrading.exchange.MarketCatalog
+import com.papertrading.market.QuoteCurrency
 import com.papertrading.market.Level
 import com.papertrading.market.LiveMarket
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -24,6 +25,8 @@ internal fun monthStart(time: Instant): LocalDate = time.atZone(SEOUL).toLocalDa
 private val INITIAL_KRW = BigDecimal("10000000")
 
 class ValuationBooks(private val bids: Map<String, List<Level>>) {
+    fun tetherBidKrw(): String? = bids["USDT"]?.firstOrNull()?.price?.decimalText()
+
     private fun proceedsUsdt(balance: Balance): BigDecimal? {
         if (balance.quantity.signum() == 0 || balance.asset == "USDT") return balance.quantity
         val gross = bids[balance.asset]?.sweep(balance.quantity)?.setScale(8, RoundingMode.DOWN) ?: return null
@@ -32,9 +35,20 @@ class ValuationBooks(private val bids: Map<String, List<Level>>) {
 
     fun liquidation(balances: List<Balance>): BigDecimal? {
         var tether = ZERO
-        for (balance in balances) tether += proceedsUsdt(balance) ?: return null
-        if (tether.signum() == 0) return ZERO
-        return bids["USDT"]?.sweep(tether)?.setScale(8, RoundingMode.DOWN)
+        var won = ZERO
+        for (balance in balances) {
+            if (balance.quantity.signum() == 0) continue
+            val direct = bids["KRW-" + balance.asset]
+            if (direct == null) {
+                tether += proceedsUsdt(balance) ?: return null
+            } else {
+                val gross = direct.sweep(balance.quantity)?.setScale(8, RoundingMode.DOWN) ?: return null
+                won += gross - (gross * WON_TRADING_RATE).setScale(8, RoundingMode.HALF_UP)
+            }
+        }
+        if (tether.signum() == 0) return won
+        val converted = bids["USDT"]?.sweep(tether)?.setScale(8, RoundingMode.DOWN) ?: return null
+        return won + converted
     }
 
     fun profit(balances: List<Balance>): BigDecimal? {
@@ -46,12 +60,23 @@ class ValuationBooks(private val bids: Map<String, List<Level>>) {
 @Component
 class ValuationFeed(
     private val market: LiveMarket, private val jdbc: JdbcClient,
-    private val mapper: ObjectMapper, private val clock: Clock,
+    private val mapper: ObjectMapper, private val clock: Clock, private val catalog: MarketCatalog,
 ) {
-    private fun book(asset: String) = if (asset == "USDT") market.fxBook() else market.symbol(asset + "USDT").book()
+    fun valuationMarket(asset: String) = when {
+        asset == "USDT" -> QuoteCurrency.KRW
+        catalog.contains(asset + "USDT") -> QuoteCurrency.USDT
+        "KRW-$asset" in catalog.wonNames -> QuoteCurrency.KRW
+        else -> QuoteCurrency.USDT
+    }
+
+    private fun key(asset: String) =
+        if (asset != "USDT" && valuationMarket(asset) == QuoteCurrency.KRW) "KRW-$asset" else asset
+
+    private fun pair(key: String) = if (key.startsWith("KRW-")) key else key + "USDT"
+    private fun book(key: String) = if (key == "USDT") market.fxBook() else market.symbol(pair(key)).book()
 
     fun capture(assets: Set<String>, at: Instant): ValuationBooks {
-        val bids = (assets + "USDT").mapNotNull { asset ->
+        val bids = (assets + "USDT").map(::key).mapNotNull { asset ->
             book(asset)?.takeIf { it.freshAt(at.toEpochMilli()) }?.let { asset to it.bids }
         }.toMap()
         return ValuationBooks(bids)
@@ -61,7 +86,7 @@ class ValuationFeed(
     fun subscribeHoldings() {
         val assets = jdbc.sql("SELECT DISTINCT asset FROM paper_balances WHERE quantity > 0 AND asset NOT IN ('KRW','USDT')")
             .query(String::class.java).list()
-        market.heldSymbols = assets.map { it + "USDT" }.toSet()
+        market.heldSymbols = assets.map { pair(key(it)) }.toSet()
     }
 
     @Scheduled(fixedDelay = 1000)
@@ -70,7 +95,9 @@ class ValuationFeed(
         val next = monthStart(now).plusMonths(1)
         val boundary = next.atStartOfDay(SEOUL).toInstant()
         if (boundary.toEpochMilli() - now.toEpochMilli() > QUOTE_LIFETIME_MS) return
-        val assets = market.detailSymbols().map { it.removeSuffix("USDT") } + "USDT"
+        val assets = market.detailSymbols().map {
+            if (it.startsWith("KRW-")) it.removePrefix("KRW-") else it.removeSuffix("USDT")
+        }.map(::key).toSet() + "USDT"
         for (asset in assets) {
             val book = book(asset)?.takeIf { it.freshAt(boundary.toEpochMilli()) } ?: continue
             jdbc.sql("""
@@ -93,12 +120,13 @@ class ValuationFeed(
 
 data class PositionView(
     val balance: BalanceView, val averageCostKrw: String?, val valueKrw: String?,
-    val profitKrw: String?, val returnPct: String?,
+    val profitKrw: String?, val returnPct: String?, val market: QuoteCurrency,
 )
 
 data class PortfolioView(
     val cashKrw: String, val totalKrw: String?, val profitKrw: String?, val returnPct: String?,
     val feesKrw: String, val feesUsdt: String, val positions: List<PositionView>, val asOf: Instant,
+    val tetherBidKrw: String?,
 )
 
 private fun percent(profit: BigDecimal?, cost: BigDecimal): String? =
@@ -129,9 +157,9 @@ class PaperPortfolio(
             val gain = value?.minus(balance.costKrw)
             val average = balance.quantity.takeIf { it.signum() > 0 }?.let { balance.costKrw.average(it) }
             PositionView(balance.view(), average?.decimalText(), value?.decimalText(), gain?.decimalText(),
-                percent(gain, balance.costKrw))
+                percent(gain, balance.costKrw), feed.valuationMarket(balance.asset))
         }
         return PortfolioView(cash.decimalText(), total?.decimalText(), profit?.decimalText(), percent(profit, INITIAL_KRW),
-            fees.first, fees.second, positions, now)
+            fees.first, fees.second, positions, now, books.tetherBidKrw())
     }
 }

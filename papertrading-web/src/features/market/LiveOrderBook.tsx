@@ -16,11 +16,11 @@ function BookRows({ levels, side, currency }: { levels: Level[]; side: string; c
 export function LiveOrderBook({ book, currentPrice, currency, symbol }: {
   book: Book | null; currentPrice: CurrentPrice | null; currency: Currency; symbol: string;
 }) {
-  return <section className="panel order-book live-order-book" aria-label="실시간 호가">
-    <div className="panel-title"><h2>호가</h2><span className="muted">매수·매도 각 20단계</span></div>
+  return <section id="book" className="panel order-book live-order-book" aria-label="실시간 호가">
+    <div className="panel-title"><h2>호가</h2><span className="muted">{book ? `매도 ${book.asks.length} · 매수 ${book.bids.length}` : '매도 · 매수'}</span></div>
     <div className="book-head"><span>가격 ({currency})</span><span>수량 ({symbol})</span><span>금액 ({currency})</span></div>
     {!book ? <div className="empty-state">호가 수신을 기다리고 있습니다.</div> : <>
-      <div className="live-book-half"><BookRows levels={book.asks} side="ask" currency={currency} /></div>
+      <div className="live-book-half offer-half"><BookRows levels={book.asks} side="ask" currency={currency} /></div>
       <div className="book-current" aria-label="호가 현재가">
         <strong>{currentPrice ? formatPrice(currentPrice.price, currency) : '—'}</strong>
         <small>현재가</small></div>

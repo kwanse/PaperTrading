@@ -4,6 +4,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.exchange.MarketCatalog
 import com.papertrading.market.Book
 import com.papertrading.market.Level
+import com.papertrading.market.QuoteCurrency
 import com.papertrading.market.LiveMarket
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -60,10 +61,11 @@ class PaperTradingTest {
         balances = PaperBalances(jdbc)
         val catalog = Mockito.mock(MarketCatalog::class.java)
         Mockito.`when`(catalog.contains("BTCUSDT")).thenReturn(true)
+        Mockito.`when`(catalog.wonNames).thenReturn(mapOf("KRW-BTC" to "비트코인", "KRW-WON" to "원화 종목"))
         val mapper = jacksonObjectMapper().findAndRegisterModules()
         transactions = TransactionTemplate(DataSourceTransactionManager(source))
         orders = PaperOrders(jdbc, balances, TradingQuotes(market, catalog, clock), transactions, mapper, clock)
-        feed = ValuationFeed(market, jdbc, mapper, clock)
+        feed = ValuationFeed(market, jdbc, mapper, clock, catalog)
         portfolio = PaperPortfolio(balances, feed, jdbc, clock)
         rankings = InvestorRankings(jdbc, feed, clock, mapper)
     }
@@ -87,6 +89,74 @@ class PaperTradingTest {
     private fun order(asset: String, side: Side, quantity: String) = OrderRequest(UUID.randomUUID(), asset, side, quantity)
     private fun submit(asset: String, side: Side, quantity: String) = orders.submit(member, order(asset, side, quantity))
     private fun quantity(asset: String) = balances.forMember(member).single { it.asset == asset }.quantity
+
+    @Test fun `won budget buys tether and the resulting balance immediately funds a bitcoin buy`() {
+        val tether = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "140000")
+        assertThat(orders.submit(member, tether).quote?.received).isEqualTo("100")
+        val bitcoin = OrderRequest(UUID.randomUUID(), "BTC", Side.BUY, amount = "100")
+        val filled = orders.submit(member, bitcoin)
+        assertThat(filled.quantity).isEqualTo("0.001")
+        assertThat(quantity("BTC")).isEqualByComparingTo("0.000999")
+        assertThat(quantity("USDT")).isEqualByComparingTo("0")
+        assertThat(quantity("KRW")).isEqualByComparingTo("9860000")
+        assertThat(orders.submit(member, bitcoin.copy(amount = "100.00"))).isEqualTo(filled)
+        assertThatThrownBy { orders.submit(member, bitcoin.copy(market = QuoteCurrency.KRW)) }
+            .isInstanceOf(ResponseStatusException::class.java)
+        assertThatThrownBy { orders.submit(member, bitcoin.copy(amount = null, quantity = "100")) }
+            .isInstanceOf(ResponseStatusException::class.java)
+    }
+
+    @Test fun `a won-denominated bitcoin order spends tether using the fill-time FX bid`() {
+        submit("USDT", Side.BUY, "100")
+        val request = OrderRequest(UUID.randomUUID(), "BTC", Side.BUY, amount = "70000", amountCurrency = QuoteCurrency.KRW)
+        val fill = orders.submit(member, request)
+        assertThat(fill.amountCurrency).isEqualTo(QuoteCurrency.KRW)
+        assertThat(fill.market).isEqualTo(QuoteCurrency.USDT)
+        assertThat(fill.amount).isEqualTo("70000")
+        assertThat(fill.quote?.spent).isEqualTo("50")
+        assertThat(fill.quote?.received).isEqualTo("0.0004995")
+        assertThat(quantity("KRW")).isEqualByComparingTo("9860000")
+        assertThat(quantity("USDT")).isEqualByComparingTo("50")
+        market.putFxBook(book("1500"))
+        assertThat(orders.submit(member, request)).isEqualTo(fill)
+        assertThatThrownBy { orders.submit(member, request.copy(amountCurrency = QuoteCurrency.USDT)) }
+            .isInstanceOf(ResponseStatusException::class.java)
+        val second = orders.submit(member, request.copy(requestId = UUID.randomUUID(), amount = "75000"))
+        assertThat(second.quote?.spent).isEqualTo("50")
+        assertThat(quantity("USDT")).isEqualByComparingTo("0")
+    }
+
+    @Test fun `won-only market fills across levels and values the holding on its won bids`() {
+        val levels = listOf(Level(100.toBigDecimal(), 1.toBigDecimal()), Level(200.toBigDecimal(), 2.toBigDecimal()))
+        market.symbol("KRW-WON").put(Book(book("100").bids, levels, clock.millis()))
+        val buy = OrderRequest(UUID.randomUUID(), "WON", Side.BUY, amount = "350", market = QuoteCurrency.KRW)
+        val receipt = orders.submit(member, buy)
+        assertThat(receipt.quantity).isEqualTo("2.25")
+        assertThat(receipt.feeKrw).isEqualTo("0.175")
+        assertThat(receipt.quote?.feeAsset).isEqualTo("KRW")
+        assertThat(quantity("KRW")).isEqualByComparingTo("9999649.825")
+        feed.subscribeHoldings()
+        assertThat(market.heldSymbols).contains("KRW-WON")
+        assertThat(portfolio.view(member).positions.single().valueKrw).isEqualTo("224.8875")
+        val sale = orders.submit(member, order("WON", Side.SELL, "2.25").copy(market = QuoteCurrency.KRW))
+        assertThat(sale.quote?.received).isEqualTo("224.8875")
+        assertThat(quantity("KRW")).isEqualByComparingTo("9999874.7125")
+        assertThat(portfolio.view(member).feesKrw).isEqualTo("0.2875")
+    }
+
+    @Test fun `budget rounds down base units and a failed budget order can be replayed`() {
+        market.putFxBook(book("3"))
+        val request = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "10")
+        val fill = orders.submit(member, request)
+        assertThat(fill.quantity).isEqualTo("3.33333333")
+        assertThat(fill.quote?.spent).isEqualTo("9.99999999")
+        val excessive = request.copy(requestId = UUID.randomUUID(), amount = "10000000")
+        val rejected = orders.submit(member, excessive)
+        assertThat(rejected.filled).isFalse()
+        assertThat(rejected.quantity).isEqualTo("0")
+        assertThat(rejected.amount).isEqualTo("10000000")
+        assertThat(orders.submit(member, excessive)).isEqualTo(rejected)
+    }
 
     @Test fun `two conversions cannot spend the same won`() {
         val receipts = concurrent { submit("USDT", Side.BUY, "5000") }

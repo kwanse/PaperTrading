@@ -13,7 +13,7 @@ class OrderController(private val orders: PaperOrders, private val quotes: Tradi
     @PostMapping("/preview", consumes = [APPLICATION_JSON_VALUE])
     fun preview(@RequestBody terms: OrderTerms, request: HttpServletRequest): QuoteView {
         request.requireMemberId()
-        return quotes.capture(terms).view(terms)
+        return quotes.capture(terms).view()
     }
 
     @PostMapping("/orders", consumes = [APPLICATION_JSON_VALUE])

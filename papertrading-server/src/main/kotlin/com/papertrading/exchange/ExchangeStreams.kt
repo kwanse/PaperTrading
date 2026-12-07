@@ -51,6 +51,7 @@ class ExchangeStreams(
     @Scheduled(fixedDelay = 1000) fun connect() {
         if (!properties.enabled || stopped) return
         upbit.ensure("wss://api.upbit.com/websocket/v1", ::upbitMessage)
+        upbit.updateWonSubscriptions()
         val groups = streamGroups(catalog.symbols, market.detailSymbols().filter(catalog::contains))
         connections.keys.filter { it !in groups }.forEach { connections.remove(it)?.retire() }
         groups.forEach { group ->
@@ -135,17 +136,33 @@ class ExchangeStreams(
     }
 
     internal fun upbitMessage(body: JsonNode) {
-        if (body["type"]?.asText() == "orderbook") {
-            val units = body.required("orderbook_units")
-            val book = Book(
-                units.map { Level(decimal(it, "bid_price"), decimal(it, "bid_size")) },
-                units.map { Level(decimal(it, "ask_price"), decimal(it, "ask_size")) },
-                minOf(body.required("timestamp").asLong(), clock.millis()),
-            )
-            market.putFxBook(book)
-            return
+        val pair = body.required("code").asText()
+        val state = market.symbol(pair)
+        market.upbitConnected = true
+        when (body.required("type").asText()) {
+            "orderbook" -> {
+                val units = body.required("orderbook_units")
+                val book = Book(
+                    units.map { Level(decimal(it, "bid_price"), decimal(it, "bid_size")) },
+                    units.map { Level(decimal(it, "ask_price"), decimal(it, "ask_size")) },
+                    minOf(body.required("timestamp").asLong(), clock.millis()),
+                )
+                state.put(book)
+                if (pair == "KRW-USDT") market.putFxBook(book)
+            }
+            "ticker" -> state.put(Ticker(pair, decimal(body, "trade_price"), decimal(body, "high_price"),
+                decimal(body, "low_price"), decimal(body, "acc_trade_price_24h"),
+                decimal(body, "signed_change_rate").movePointRight(2), body.required("timestamp").asLong()))
+            "trade" -> state.put(Trade(body.required("sequential_id").asText(), decimal(body, "trade_price"),
+                decimal(body, "trade_volume"), body.required("trade_timestamp").asLong(),
+                if (body.required("ask_bid").asText() == "BID") "BUY" else "SELL"))
+            "candle.1s" -> if (pair == "KRW-USDT") updateRate(body)
+            else -> return
         }
-        require(body["type"]?.asText() == "candle.1s") { "업비트 캔들 응답 오류" }
+        if (body.required("type").asText() != "candle.1s") events.publishEvent(MarketChange(pair))
+    }
+
+    private fun updateRate(body: JsonNode) {
         val time = LocalDateTime.parse(body["candle_date_time_utc"].asText())
             .toInstant(ZoneOffset.UTC).toEpochMilli()
         val rate = decimal(body, "trade_price")
@@ -202,7 +219,34 @@ class ExchangeStreams(
             clearDetail()
         }
 
+        private var wonDetail = emptyList<String>()
+        private var wonTickers = emptySet<String>()
+
+        @Synchronized fun updateWonSubscriptions() {
+            val ws = socket ?: return
+            val tickers = catalog.wonNames.keys
+            val details = (market.detailSymbols().filter { it in tickers } + "KRW-USDT").distinct().sorted()
+            if (details == wonDetail && tickers == wonTickers) return
+            (wonDetail - details.toSet()).forEach { market.symbol(it).clearDetail() }
+            wonDetail = details
+            wonTickers = tickers
+            val subscriptions = listOf(mapOf("ticket" to "papertrading"),
+                mapOf("type" to "candle.1s", "codes" to listOf("KRW-USDT")),
+                mapOf("type" to "ticker", "codes" to tickers), mapOf("type" to "trade", "codes" to details),
+                mapOf("type" to "orderbook", "codes" to details))
+            val attempt = generation
+            ws.sendText(mapper.writeValueAsString(subscriptions), true).whenComplete { _, error ->
+                if (error != null) fail(error, attempt)
+            }
+        }
+
         private fun clearDetail() {
+            if (group == null) {
+                wonDetail.forEach { market.symbol(it).clearDetail() }
+                wonDetail = emptyList()
+                wonTickers = emptySet()
+                market.disconnectFx()
+            }
             if (group?.detail == true) group.symbols.forEach {
                 market.symbol(it).clearDetail()
                 events.publishEvent(MarketChange(it))
@@ -240,10 +284,7 @@ class ExchangeStreams(
                 failures = 0
                 if (group == null) {
                     market.startFxStream((clock.millis() / 1000 + 1) * 1000)
-                    val subscriptions = listOf("candle.1s", "orderbook").map {
-                        mapOf("type" to it, "codes" to listOf("KRW-USDT"))
-                    }
-                    webSocket.sendText(mapper.writeValueAsString(listOf(mapOf("ticket" to "papertrading")) + subscriptions), true)
+                    updateWonSubscriptions()
                 } else if (group.detail) {
                     recoveryExecutor.submit { seedTrades(group, this@Connection, attempt) }
                 }

@@ -63,6 +63,7 @@ export function findCoin(symbol: string) {
 }
 
 export function marketAsset(symbol: string): MarketAsset {
+  if (symbol === 'USDT') return { symbol, name: '테더', englishName: 'Tether', mark: '₮', color: '#26a17b' };
   const known = findCoin(symbol);
   if (known) return known;
   return { symbol, name: symbol, englishName: symbol, mark: Array.from(symbol)[0], color: '#537899' };

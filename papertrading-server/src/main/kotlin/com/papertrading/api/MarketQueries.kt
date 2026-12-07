@@ -55,7 +55,9 @@ class MarketQueries(
     fun symbols() = catalog.symbols
 
     fun validate(key: CandleKey) {
-        require(catalog.contains(key.symbol)) { "수집하지 않는 종목입니다: ${key.symbol}" }
+        val supported = if (key.symbol.startsWith("KRW-")) key.currency == QuoteCurrency.KRW && key.symbol in catalog.wonNames
+            else catalog.contains(key.symbol)
+        require(supported) { "수집하지 않는 종목입니다: ${key.symbol}" }
     }
 
     fun candles(query: CandleQuery): CandlePage {
@@ -75,6 +77,11 @@ class MarketQueries(
 
     internal fun captureSnapshot(key: CandleKey, rate: Rate? = live.rate()): Lazy<MarketSnapshot> {
         val state = live.symbol(key.symbol)
+        if (key.symbol.startsWith("KRW-")) {
+            val snapshot = MarketSnapshot(key.symbol, key.currency, key.interval.code, emptyList(), state.ticker(),
+                state.book(), state.candleTicks().trades, rate, status(), 0)
+            return lazyOf(snapshot)
+        }
         val factor = if (key.currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price
         val ticks = state.candleTicks()
         val ticker = state.ticker()

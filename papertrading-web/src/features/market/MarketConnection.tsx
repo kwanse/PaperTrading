@@ -2,14 +2,6 @@ import type { Currency, MarketStatus, Rate } from './liveProtocol';
 import type { ConnectionState } from './useMarketFeed';
 import { formatPrice } from '../../shared/format';
 
-export function CurrencySwitch({ value, onChange }: { value: Currency; onChange: (value: Currency) => void }) {
-  return <div className="currency-switch" role="group" aria-label="표시 통화">
-    {(['USDT', 'KRW'] as const).map((currency) => <button key={currency}
-      aria-pressed={value === currency} className={value === currency ? 'active' : ''}
-      onClick={() => onChange(currency)}>{currency}</button>)}
-  </div>;
-}
-
 export function MarketConnection({ connection, status, rate, currency }: {
   connection: ConnectionState; status?: MarketStatus; rate?: Rate | null; currency: Currency;
 }) {

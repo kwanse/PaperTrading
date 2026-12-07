@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
 import { PageHeading } from '../components/AppShell';
-import { LiveOrderForm, type TradingSession } from '../features/trading/LiveOrderForm';
-import { decimal, won, usePaperQuery, type Receipt } from '../features/trading/paperApi';
+import { pairPath } from '../features/market/ExchangeMarketList';
+import type { TradingSession } from '../features/trading/LiveOrderForm';
+import { decimal, decimalProduct, won, usePaperQuery, type Receipt } from '../features/trading/paperApi';
 
 export function PaperPortfolioPage({ session, revision, error }: {
   session: TradingSession; revision: number; error?: string;
@@ -18,17 +19,17 @@ export function PaperPortfolioPage({ session, revision, error }: {
           <dl className="paper-terms"><dt>시작 자금 대비 손익</dt>
             <dd>{won(account.profitKrw)} ({decimal(account.returnPct)}%)</dd>
             <dt>보유 원화</dt><dd>{won(account.cashKrw)}</dd>
-            <dt>누적 거래 수수료</dt><dd>{won(account.feesKrw)} · {decimal(account.feesUsdt)} USDT</dd></dl>
+            <dt>누적 거래 수수료</dt><dd>{won(account.feesKrw)}</dd></dl>
           {account.totalKrw === null && <p role="status">보유 수량을 평가할 최신 호가를 기다리고 있습니다.</p>}
         </section> : !error && <p role="status">계좌를 불러오는 중…</p>}
-        <LiveOrderForm session={session} asset="USDT" />
+        <nav className="pair-shortcuts" aria-label="거래소 바로가기"><Link to={pairPath('USDT', 'KRW')}>테더 거래</Link>
+          <Link to={pairPath('BTC', 'USDT')}>비트코인 거래</Link></nav>
         <section className="panel paper-panel"><h2>종목별 보유 및 손익</h2>
           <div className="table-scroll"><table className="data-table"><thead><tr>
             {['종목', '보유 수량', '평균 매수가', '매도 예상액', '평가손익', '수익률', '누적 실현손익']
               .map(title => <th key={title}>{title}</th>)}</tr></thead>
             <tbody>{account?.positions.map(p => <tr key={p.balance.asset}><td>
-              {p.balance.asset === 'USDT' ? 'USDT' : <Link to={'/markets/' + encodeURIComponent(p.balance.asset)}>
-                {p.balance.asset}</Link>}</td><td>{decimal(p.balance.quantity)}</td>
+              <Link to={pairPath(p.balance.asset, p.market)}>{p.balance.asset}</Link></td><td>{decimal(p.balance.quantity)}</td>
               <td>{won(p.averageCostKrw)}</td><td>{won(p.valueKrw)}</td>
               <td>{won(p.profitKrw)}</td><td>{decimal(p.returnPct)}%</td>
               <td>{won(p.balance.realizedKrw)}</td>
@@ -38,13 +39,16 @@ export function PaperPortfolioPage({ session, revision, error }: {
         <section className="panel paper-panel" id="history"><h2>주문 내역</h2>
           {history.error && <p role="alert">{history.error}</p>}
           <div className="table-scroll"><table className="data-table"><thead><tr>
-            {['주문 시각 (한국시간)', '종목', '구분', '주문 수량', '평균 체결가', '수수료', '결과']
+            {['주문 시각 (한국시간)', '종목', '구분', '주문 금액 또는 수량', '체결 수량', '평균 체결가', '수수료', '결과']
               .map(title => <th key={title}>{title}</th>)}</tr></thead><tbody>
             {history.value?.map(order => <tr key={order.requestId}><td>{new Date(order.settledAt).toLocaleString('ko-KR',
               { timeZone: 'Asia/Seoul' })}</td><td>{order.asset}</td><td>{order.side === 'BUY' ? '매수' : '매도'}</td>
-              <td>{decimal(order.quantity)}</td><td>{order.quote ? decimal(order.quote.price)
-                + ' ' + (order.asset === 'USDT' ? 'KRW' : 'USDT') : '—'}</td>
-              <td>{order.quote ? decimal(order.quote.fee) + ' ' + order.quote.feeAsset : '—'}</td>
+              <td>{order.amount ? won(decimalProduct(order.amount,
+                (order.amountCurrency ?? order.market) === 'KRW' ? '1' : order.quote?.usdtKrw))
+                : decimal(order.quantity) + ' ' + order.asset}</td>
+              <td>{order.filled ? decimal(order.quantity) + ' ' + order.asset : '—'}</td>
+              <td>{won(decimalProduct(order.quote?.price, order.market === 'KRW' ? '1' : order.quote?.usdtKrw))}</td>
+              <td>{order.filled ? won(order.feeKrw) : '—'}</td>
               <td>{order.message}</td></tr>)}
           </tbody></table></div>{history.value?.length === 0 && <p>아직 주문 내역이 없습니다.</p>}
         </section></>}

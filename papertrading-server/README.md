@@ -177,11 +177,18 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 ## 모의 계좌·주문
 
 로그인 세션으로 `GET /api/trading/portfolio`와 `GET /api/trading/orders`를 조회합니다.
-`POST /api/trading/preview`에는 `asset`, `side`(BUY/SELL), `quantity`(소수점 8자리까지의 문자열)를 보냅니다.
+`POST /api/trading/preview`에는 `asset`, `market`(KRW/USDT), `side`(BUY/SELL)와 십진 문자열 하나를 보냅니다.
+시장가 매수는 결제 통화 금액 `amount`, 매도는 코인 수량 `quantity`를 사용합니다. 기존 수량 매수도 지원합니다. USDT 결제 주문에 `amountCurrency=KRW`를 지정하면
+체결 당시 테더 원화 매수 호가를 기준으로 입력 원화 예산을 환산하여 테더 잔액에서 결제합니다.
+`amountCurrency` 생략 시 기존처럼 해당 거래쌍의 결제 통화로 해석합니다.
 `POST /api/trading/orders`에는 같은 필드에 UUID인 `requestId`를 추가합니다. 같은 요청의 재전송은
 최초 결과를 반환합니다. 체결·거절은 응답의 `filled`와 `message`로 확인합니다.
 
-`USDT` 주문은 업비트 USDT/KRW 호가로 전환하며 수수료는 0%입니다. 코인 주문은 바이낸스
+`GET /api/won-markets`는 업비트 KRW 거래쌍과 시세를, `/api/won-markets/{pair}/candles`는 원화 캔들을 제공합니다.
+업비트 원화 주문은 실제 원화 호가로 체결합니다. 모의 수수료는 테더 0%, 다른 원화 종목 0.05%입니다.
+원화 매수 수수료는 주문 금액에 추가하고 매도 수수료는 원화 수령액에서 차감합니다.
+양쪽 마켓에서 거래되는 보유 자산의 평가는 바이낸스, 원화 단독 종목은 업비트 호가를 사용합니다.
+USDT 마켓의 코인 주문은 바이낸스
 현물 호가로 전량을 체결하고 수령 자산에서 0.10%를 차감합니다. 10초를 초과한 호가나 깊이 부족으로
 전량을 평가할 수 없는 주문은 거절합니다. 거래소 지갑·주문 API는 사용하지 않습니다.
 

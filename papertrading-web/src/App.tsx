@@ -6,7 +6,7 @@ import { MemberPage } from './features/member/MemberPage';
 import { useMemberSession } from './features/member/useMemberSession';
 import { useTradingDemo } from './features/trading/useTradingDemo';
 import { isLiveMarket } from './features/market/useMarketFeed';
-import { decimal, usePaperQuery, type Portfolio } from './features/trading/paperApi';
+import { displayAmount, usePaperQuery, type Portfolio } from './features/trading/paperApi';
 import { InvestorRankingsPage } from './pages/InvestorRankingsPage';
 import { PaperPortfolioPage } from './pages/PaperPortfolioPage';
 import { formatMoney } from './shared/format';
@@ -26,7 +26,7 @@ export default function App() {
   const loginId = session.member?.loginId;
   const portfolio = usePaperQuery<Portfolio>(isLiveMarket && loginId ? '/api/trading/portfolio' : null, loginId, revision);
   const trading = { loginId, portfolio: portfolio.value, refresh: () => setRevision(value => value + 1) };
-  const cash = isLiveMarket ? decimal(portfolio.value?.cashKrw) : formatMoney(demo.account.cash);
+  const cash = isLiveMarket ? displayAmount(portfolio.value?.cashKrw, 'KRW') : formatMoney(demo.account.cash);
   const [toast, setToast] = useState('');
   useEffect(() => {
     if (!toast) return;
@@ -34,8 +34,8 @@ export default function App() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
-  return <div className="app-shell"><a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
-    <Header cash={cash} nickname={session.member?.nickname} /><DemoNotice />
+  return <div className={isLiveMarket ? 'app-shell live-shell' : 'app-shell'}><a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+    <Header cash={cash} nickname={session.member?.nickname} />{!isLiveMarket && <DemoNotice />}
     <main id="main-content" className="main-content"><Routes>
       <Route path="/" element={<Navigate to="/markets" replace />} />
       <Route path="/trade/:symbol?" element={<LegacyTradeRedirect />} />

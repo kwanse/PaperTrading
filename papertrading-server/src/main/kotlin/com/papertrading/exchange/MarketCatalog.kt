@@ -22,6 +22,19 @@ class MarketCatalog(
         store.metadata(catalogKey)?.split(',').orEmpty()
     } else properties.symbols.distinct().sorted()
         private set
+    @Volatile final var wonNames = mapOf("KRW-USDT" to "테더")
+        private set
+
+    @Scheduled(fixedDelay = 60000) fun refreshWonMarkets() {
+        if (!properties.enabled) return
+        try {
+            val names = rest.wonMarkets()
+            if (names.isNotEmpty()) wonNames = names
+        } catch (failure: Exception) {
+            logger.warn("업비트 원화 마켓 목록 조회 실패", failure)
+        }
+    }
+
     private var nextRefresh = 0L
 
     @Scheduled(fixedDelay = 10000) fun refresh() {
