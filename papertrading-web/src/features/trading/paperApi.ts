@@ -3,12 +3,13 @@ import { useEffect, useState } from 'react';
 
 export type Side = 'BUY' | 'SELL';
 export interface Terms { asset: string; side: Side; quantity?: string; amount?: string; market?: Currency; amountCurrency?: Currency }
-export interface Order extends Terms { requestId: string }
+export interface Order extends Terms { requestId: string; limitPriceKrw?: string }
 export interface Quote {
   amount: string; price: string; feeRate: string; fee: string; feeAsset: string;
   received: string; spent?: string; quantity?: string; usdtKrw: string; observedAt: number;
 }
 export interface Receipt extends Order {
+  status?: 'FILLED' | 'OPEN' | 'REJECTED' | 'CANCELED'; submittedAt?: string;
   filled: boolean; message: string; settledAt: string; quote: Quote | null; feeKrw: string; feeUsdt: string;
 }
 interface Position {
@@ -18,7 +19,7 @@ interface Position {
 }
 export interface Portfolio {
   cashKrw: string; tetherBidKrw: string | null; totalKrw: string | null; profitKrw: string | null; returnPct: string | null;
-  feesKrw: string; feesUsdt: string; positions: Position[]; asOf: string;
+  available?: Record<string, string>; feesKrw: string; feesUsdt: string; positions: Position[]; asOf: string;
 }
 export interface Rankings {
   asOf: string | null; stale: boolean; rows: { rank: number; nickname: string; profitKrw: string }[];
