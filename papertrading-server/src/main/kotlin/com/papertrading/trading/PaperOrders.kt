@@ -1,6 +1,5 @@
 package com.papertrading.trading
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.market.QuoteCurrency
 import com.papertrading.member.loginRequired
 import org.springframework.http.HttpStatus
@@ -24,10 +23,14 @@ private data class Posting(val balance: Balance, val disposal: Boolean, val prof
 @Service
 class PaperOrders(
     private val jdbc: JdbcClient, private val balances: PaperBalances, private val quotes: TradingQuotes,
-    private val transactions: TransactionTemplate, mapper: ObjectMapper, private val clock: Clock,
+    private val transactions: TransactionTemplate, private val ledger: OrderLedger, private val clock: Clock,
     private val events: ApplicationEventPublisher? = null, private val timings: OrderTimings? = null,
 ) {
-    private val ledger = OrderLedger(jdbc, mapper)
+
+    fun preview(member: UUID, terms: OrderTerms): QuoteView {
+        val used = ledger.used(member, terms.market.pairFor(terms.asset), terms.side)
+        return quotes.plan(terms, null, used).aggregate().view()
+    }
 
     fun submit(member: UUID, order: OrderRequest): Receipt {
         val terms = order.terms()
@@ -37,7 +40,7 @@ class PaperOrders(
             it.toBigDecimal()
         }
         return transactions.execute {
-            lockAccount(member)
+            if (!lockAccount(member)) throw loginRequired()
             previous(member, order)?.let { return@execute it }
             val now = clock.instant()
             val initial = Receipt(order.requestId, terms.asset, terms.side, "0", false, "주문 접수", now, null, "0", "0",
@@ -49,7 +52,7 @@ class PaperOrders(
             if (price != null) {
                 val limit = quotes.prepareLimit(terms, price)
                 if (available < limit.reserve) return@execute reject(member, initial, "주문 가능 잔액이 부족합니다.")
-                val receipt = initial.copy(remainingQuantity = initial.requestedQuantity,
+                val receipt = initial.copy(remainingQuantity = initial.requestedQuantity, budgetRateKrw = limit.fx.decimalText(),
                     remainingAmount = limit.amount?.decimalText(), message = "지정가 주문 접수 · 미체결")
                 ledger.save(member, receipt)
                 val priority = jdbc.sql("""
@@ -93,7 +96,7 @@ class PaperOrders(
     }.list()
 
     internal fun match(order: QueuedOrder): Boolean = transactions.execute {
-        lockAccount(order.member)
+        if (!lockAccount(order.member)) return@execute false
         val receipt = ledger.receipt(order.member, order.id) ?: return@execute false
         if (!receipt.active()) return@execute false
         val terms = OrderTerms(receipt.asset, receipt.side, receipt.remainingQuantity,
@@ -137,7 +140,7 @@ class PaperOrders(
         ledger.receipt(member, id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "주문이 없습니다.")
 
     fun cancel(member: UUID, id: UUID): Receipt = transactions.execute {
-        lockAccount(member)
+        if (!lockAccount(member)) throw loginRequired()
         val receipt = result(member, id)
         if (!receipt.active()) return@execute receipt
         receipt.cancel(clock.instant()).also {
@@ -152,10 +155,9 @@ class PaperOrders(
         events?.publishEvent(RemovedOrder(member, receipt.requestId, receipt.pair()))
     }
 
-    private fun lockAccount(member: UUID) {
+    private fun lockAccount(member: UUID): Boolean =
         jdbc.sql("SELECT member_id FROM paper_balances WHERE member_id = ? AND asset = 'KRW' FOR UPDATE")
-            .param(member).query(UUID::class.java).optional().orElseThrow(::loginRequired)
-    }
+            .param(member).query(UUID::class.java).optional().isPresent
 
     private fun previous(member: UUID, order: OrderRequest): Receipt? {
         val receipt = ledger.receipt(member, order.requestId) ?: return null

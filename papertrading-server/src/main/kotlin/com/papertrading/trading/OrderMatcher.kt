@@ -9,6 +9,7 @@ import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionalEventListener
 import java.util.TreeSet
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -16,7 +17,7 @@ import java.util.concurrent.TimeUnit
 private class PairOrders {
     private val buys = TreeSet(compareByDescending<QueuedOrder> { it.price }.thenBy { it.priority })
     private val sells = TreeSet(compareBy<QueuedOrder> { it.price }.thenBy { it.priority })
-    private val orders = mutableMapOf<Pair<java.util.UUID, java.util.UUID>, QueuedOrder>()
+    private val orders = mutableMapOf<Pair<UUID, UUID>, QueuedOrder>()
 
     fun add(order: QueuedOrder) {
         orders[order.member to order.id] = order
@@ -45,11 +46,25 @@ class OrderMatcher(private val orders: PaperOrders, private val quotes: TradingQ
     private val running = ConcurrentHashMap.newKeySet<String>()
     private val workers = Executors.newScheduledThreadPool(4)
 
+    @Volatile private var ready = false
+
     @EventListener(ApplicationReadyEvent::class)
-    fun restore() = orders.queued().forEach(::register)
+    fun start() { workers.execute(::restore) }
+
+    @Synchronized fun restore() {
+        try {
+            orders.queued().forEach(::register)
+            ready = true
+            books.keys.forEach(::wake)
+        } catch (failure: org.springframework.dao.DataAccessException) {
+            if (workers.isShutdown) return
+            logger.warn("미체결 주문 복원 재시도", failure)
+            workers.schedule(::restore, 3, TimeUnit.SECONDS)
+        }
+    }
 
     @TransactionalEventListener
-    fun register(order: QueuedOrder) {
+    @Synchronized fun register(order: QueuedOrder) {
         books.compute(order.pair) { pair, existing ->
             val book = existing ?: PairOrders()
             synchronized(book) { book.add(order) }
@@ -60,7 +75,7 @@ class OrderMatcher(private val orders: PaperOrders, private val quotes: TradingQ
     }
 
     @TransactionalEventListener
-    fun remove(event: RemovedOrder) {
+    @Synchronized fun remove(event: RemovedOrder) {
         books.computeIfPresent(event.pair) { pair, book ->
             synchronized(book) {
                 book.remove(event)
@@ -81,7 +96,7 @@ class OrderMatcher(private val orders: PaperOrders, private val quotes: TradingQ
     }
 
     private fun wake(pair: String) {
-        if (pair !in books.keys || workers.isShutdown) return
+        if (!ready || pair !in books.keys || workers.isShutdown) return
         dirty.add(pair)
         if (running.add(pair)) workers.execute { drain(pair) }
     }

@@ -11,7 +11,7 @@ export interface Quote {
 export interface Receipt extends Order {
   status: 'FILLED' | 'OPEN' | 'PARTIALLY_FILLED' | 'REJECTED' | 'CANCELED'; submittedAt: string;
   version: number; quantity: string; requestedQuantity?: string; remainingQuantity?: string; remainingAmount?: string;
-  canceledQuantity?: string; canceledAmount?: string; lastFillQuantity: string; grossKrw?: string; averagePriceKrw?: string;
+  canceledQuantity?: string; canceledAmount?: string; lastFillQuantity: string; budgetRateKrw?: string; grossKrw?: string; averagePriceKrw?: string;
   filled: boolean; message: string; settledAt: string; quote: Quote | null; feeKrw: string; feeUsdt: string;
 }
 interface Position {

@@ -5,15 +5,17 @@ import { pairPath } from '../features/market/ExchangeMarketList';
 import type { TradingSession } from '../features/trading/LiveOrderForm';
 import { decimal, decimalProduct, errorText, readApi, won, type Receipt } from '../features/trading/paperApi';
 
-function orderValue(value: string, currency?: string) {
+function orderValue(order: Receipt, value: string, currency?: string) {
+  const rate = order.budgetRateKrw ?? order.quote?.usdtKrw;
+  if (currency === 'USDT' && rate) return won(decimalProduct(value, rate));
   return currency === 'USDT' ? decimal(value) + ' USDT' : won(value);
 }
 
 function remainder(order: Receipt) {
   if (order.canceledQuantity) return '취소 ' + decimal(order.canceledQuantity) + ' ' + order.asset;
-  if (order.canceledAmount) return '취소 ' + orderValue(order.canceledAmount, order.market);
+  if (order.canceledAmount) return '취소 ' + orderValue(order, order.canceledAmount, order.market);
   if (order.remainingQuantity) return decimal(order.remainingQuantity) + ' ' + order.asset;
-  if (order.remainingAmount) return orderValue(order.remainingAmount, order.market);
+  if (order.remainingAmount) return orderValue(order, order.remainingAmount, order.market);
   return '—';
 }
 
@@ -72,7 +74,7 @@ export function PaperPortfolioPage({ session, error }: {
               .map(title => <th key={title}>{title}</th>)}</tr></thead><tbody>
             {history?.map(order => <tr key={order.requestId}><td>{new Date(order.submittedAt ?? order.settledAt).toLocaleString('ko-KR',
               { timeZone: 'Asia/Seoul' })}</td><td>{order.asset}</td><td>{order.side === 'BUY' ? '매수' : '매도'}</td>
-              <td>{order.amount ? orderValue(order.amount, order.amountCurrency ?? order.market)
+              <td>{order.amount ? orderValue(order, order.amount, order.amountCurrency ?? order.market)
                 : decimal(order.requestedQuantity) + ' ' + order.asset}</td>
               <td>{decimal(order.quantity)} {order.asset}</td>
               <td>{remainder(order)}</td>

@@ -27,14 +27,14 @@ data class Receipt(
     val version: Int = 1, val requestedQuantity: String? = null,
     val remainingQuantity: String? = null, val remainingAmount: String? = null,
     val canceledQuantity: String? = null, val canceledAmount: String? = null,
-    val exactGross: String? = null, val grossKrw: String? = null, val lastFillQuantity: String = "0",
+    val budgetRateKrw: String? = null, val exactGross: String? = null, val grossKrw: String? = null, val lastFillQuantity: String = "0",
 ) {
     @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
     val averagePriceKrw: String?
         get() = grossKrw?.toBigDecimal()?.average(quantity.toBigDecimal())?.decimalText()
 
     fun active() = status == OrderStatus.OPEN || status == OrderStatus.PARTIALLY_FILLED
-    fun pair() = if (market == QuoteCurrency.KRW) "KRW-$asset" else asset + "USDT"
+    fun pair() = market.pairFor(asset)
 
     fun cancel(now: Instant) = copy(status = OrderStatus.CANCELED, settledAt = now, version = version + 1,
         canceledQuantity = remainingQuantity, canceledAmount = remainingAmount,
@@ -62,6 +62,7 @@ data class Receipt(
             received = (quote?.received.number() + fill.received).decimalText(),
             fee = (quote?.fee.number() + fill.fee).decimalText())
         return copy(quantity = cumulative.decimalText(), quote = totals, grossKrw = value.decimalText(),
+            budgetRateKrw = budgetRateKrw ?: (if (won) BigDecimal.ONE else fill.fxBid).decimalText(),
             exactGross = (exactGross.number() + plan.legs.sumOf { it.price * it.quote.quantity }).decimalText(),
             filled = state == OrderStatus.FILLED, status = state, settledAt = now, version = version + 1,
             message = when (state) {
