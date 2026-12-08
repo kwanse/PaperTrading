@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Currency } from '../market/liveProtocol';
-import { ApiFailure, balancePortion, decimal, decimalProduct, displayAmount, errorText, sendOrder, usePaperQuery, won } from './paperApi';
+import { ApiFailure, balancePortion, decimal, decimalProduct, displayAmount, errorText, sendOrder, won } from './paperApi';
 import type { Order, Portfolio, Quote, Receipt, Side, Terms } from './paperApi';
+
+import { orderMessage } from './useOrderStream';
 
 export interface TradingSession {
   loginId?: string;
+  orders?: readonly Receipt[];
+  disconnected?: boolean;
   portfolio?: Portfolio;
   refresh: () => void;
 }
@@ -44,7 +48,7 @@ function OrderFields({ asset, market, session }: Props) {
   const [estimate, setEstimate] = useState<{ key: string; quote?: Quote; error?: string }>();
   const [message, setMessage] = useState('');
   const [openOrderId, setOpenOrderId] = useState<string>();
-  const openResult = usePaperQuery<Receipt>(openOrderId ? '/api/trading/orders/' + openOrderId : null, session.loginId);
+  const result = session.orders?.find(order => order.requestId === openOrderId);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const buy = side === 'BUY';
@@ -61,7 +65,7 @@ function OrderFields({ asset, market, session }: Props) {
     : spendAsset === 'KRW' ? account?.available?.KRW ?? account?.cashKrw : holding;
 
   useEffect(() => {
-    if (!session.loginId || pending || !/^[0-9]{1,18}(\.[0-9]{1,8})?$/.test(input) || !/[1-9]/.test(input)) return;
+    if (limitOrder || !session.loginId || pending || !/^[0-9]{1,18}(\.[0-9]{1,8})?$/.test(input) || !/[1-9]/.test(input)) return;
     const controller = new AbortController();
     let timer: number;
     async function preview() {
@@ -77,7 +81,7 @@ function OrderFields({ asset, market, session }: Props) {
     }
     timer = window.setTimeout(preview, 250);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [session.loginId, key, input, buy, side, asset, market, pending]);
+  }, [session.loginId, key, input, buy, side, asset, market, pending, limitOrder]);
 
   const quote = estimate?.key === key ? estimate.quote : undefined;
   const canSubmit = validDecimal(input) && (limitOrder ? validDecimal(limitPrice) : !!quote);
@@ -95,26 +99,19 @@ function OrderFields({ asset, market, session }: Props) {
       ...(limitOrder ? { limitPriceKrw: limitPrice } : {}),
       ...(buy ? { amount: input, amountCurrency: 'KRW' as const } : { quantity: input }) };
     sending.current = true;
-    setOpenOrderId(undefined);
+    setOpenOrderId(order.requestId);
     setMessage('');
     setBusy(true);
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(order));
       setPending(order);
-      const receipt = await sendOrder<Receipt>('orders', order);
+      await sendOrder<{ requestId: string }>('orders', order);
       sessionStorage.removeItem(storageKey);
       setPending(null);
-      const label = !buy && market === 'USDT' ? '테더 수령액(원화 환산)' : '실수령';
-      setMessage(receipt.filled && receipt.quote
-        ? '체결 완료 · ' + label + ' ' + received(receipt.quote)
-        : receipt.status === 'OPEN'
-          ? won(receipt.limitPriceKrw) + ' 지정가 주문 접수 · 미체결'
-          : '주문 실패 · ' + receipt.message);
-      if (receipt.status === 'OPEN') setOpenOrderId(receipt.requestId);
-      if (receipt.filled || receipt.status === 'OPEN') setInput('');
-      session.refresh();
+      setMessage('주문 접수');
+      setInput('');
     } catch (failure) {
-      if (failure instanceof ApiFailure && [400, 401, 409, 503].includes(failure.status)) {
+      if (failure instanceof ApiFailure && [400, 401, 409, 422, 503].includes(failure.status)) {
         sessionStorage.removeItem(storageKey);
         setPending(null);
         setMessage(errorText(failure));
@@ -127,8 +124,7 @@ function OrderFields({ asset, market, session }: Props) {
     }
   }
 
-  const resultMessage = openResult.value && openResult.value.status !== 'OPEN'
-    ? openResult.value.message : message;
+  const resultMessage = result ? orderMessage(result) : message;
 
   return <section className={'panel exchange-order ' + (buy ? 'buy' : 'sell')} aria-label={asset + ' 주문'}>
     <div className="exchange-panel-head"><h2>{asset === 'USDT' ? '테더' : asset} 주문</h2><span>{market === 'USDT' ? '테더로 결제' : '원화로 결제'}</span></div>

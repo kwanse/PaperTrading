@@ -3,21 +3,33 @@ import { Link } from 'react-router-dom';
 import { PageHeading } from '../components/AppShell';
 import { pairPath } from '../features/market/ExchangeMarketList';
 import type { TradingSession } from '../features/trading/LiveOrderForm';
-import { decimal, decimalProduct, errorText, readApi, won, usePaperQuery, type Receipt } from '../features/trading/paperApi';
+import { decimal, decimalProduct, errorText, readApi, won, type Receipt } from '../features/trading/paperApi';
 
-export function PaperPortfolioPage({ session, revision, error }: {
-  session: TradingSession; revision: number; error?: string;
+function orderValue(value: string, currency?: string) {
+  return currency === 'USDT' ? decimal(value) + ' USDT' : won(value);
+}
+
+function remainder(order: Receipt) {
+  if (order.canceledQuantity) return '취소 ' + decimal(order.canceledQuantity) + ' ' + order.asset;
+  if (order.canceledAmount) return '취소 ' + orderValue(order.canceledAmount, order.market);
+  if (order.remainingQuantity) return decimal(order.remainingQuantity) + ' ' + order.asset;
+  if (order.remainingAmount) return orderValue(order.remainingAmount, order.market);
+  return '—';
+}
+
+export function PaperPortfolioPage({ session, error }: {
+  session: TradingSession; error?: string;
 }) {
   const account = session.portfolio;
-  const history = usePaperQuery<Receipt[]>(session.loginId ? '/api/trading/orders' : null, session.loginId, revision);
+  const history = session.orders;
   const [canceling, setCanceling] = useState<string>();
   const [cancelError, setCancelError] = useState<string>();
   async function cancel(requestId: string) {
     setCanceling(requestId);
     setCancelError(undefined);
     try {
-      await readApi<Receipt>('/api/trading/orders/' + requestId, { method: 'DELETE' });
-      session.refresh();
+      await readApi<{ requestId: string }>('/api/trading/orders/' + requestId, { method: 'DELETE' });
+
     } catch (failure) {
       setCancelError(errorText(failure));
     } finally {
@@ -52,22 +64,25 @@ export function PaperPortfolioPage({ session, revision, error }: {
           {account?.positions.length === 0 && <p>아직 거래한 자산이 없습니다.</p>}
         </section>
         <section className="panel paper-panel" id="history"><h2>주문 내역</h2>
-          {(cancelError || history.error) && <p role="alert">{cancelError || history.error}</p>}
+          {cancelError && <p role="alert">{cancelError}</p>}
+          {session.disconnected ? <p role="status">주문 알림 재연결 중…</p> :
+            !history && <p role="status">주문 내역을 불러오는 중…</p>}
           <div className="table-scroll"><table className="data-table"><thead><tr>
-            {['주문 시각 (한국시간)', '종목', '구분', '주문 금액 또는 수량', '체결 수량', '지정가', '평균 체결가', '수수료', '결과']
+            {['주문 시각 (한국시간)', '종목', '구분', '주문 금액 또는 수량', '누적 체결 수량', '미체결 잔여', '지정가', '평균 체결가', '수수료', '결과']
               .map(title => <th key={title}>{title}</th>)}</tr></thead><tbody>
-            {history.value?.map(order => <tr key={order.requestId}><td>{new Date(order.submittedAt ?? order.settledAt).toLocaleString('ko-KR',
+            {history?.map(order => <tr key={order.requestId}><td>{new Date(order.submittedAt ?? order.settledAt).toLocaleString('ko-KR',
               { timeZone: 'Asia/Seoul' })}</td><td>{order.asset}</td><td>{order.side === 'BUY' ? '매수' : '매도'}</td>
-              <td>{order.amount ? won(decimalProduct(order.amount,
-                (order.amountCurrency ?? order.market) === 'KRW' ? '1' : order.quote?.usdtKrw))
-                : decimal(order.quantity) + ' ' + order.asset}</td>
-              <td>{order.filled ? decimal(order.quantity) + ' ' + order.asset : '—'}</td>
+              <td>{order.amount ? orderValue(order.amount, order.amountCurrency ?? order.market)
+                : decimal(order.requestedQuantity) + ' ' + order.asset}</td>
+              <td>{decimal(order.quantity)} {order.asset}</td>
+              <td>{remainder(order)}</td>
               <td>{won(order.limitPriceKrw)}</td>
-              <td>{won(decimalProduct(order.quote?.price, order.market === 'KRW' ? '1' : order.quote?.usdtKrw))}</td>
-              <td>{order.filled ? won(order.feeKrw) : '—'}</td>
-              <td>{order.message} {order.status === 'OPEN' &&
+              <td>{won(order.quote?.price && order.market === 'KRW' ? order.quote.price :
+                order.averagePriceKrw ?? decimalProduct(order.quote?.price, order.quote?.usdtKrw))}</td>
+              <td>{order.quote ? won(order.feeKrw) : '—'}</td>
+              <td>{order.message} {(order.status === 'OPEN' || order.status === 'PARTIALLY_FILLED') &&
                 <button disabled={!!canceling} onClick={() => void cancel(order.requestId)}>주문 취소</button>}</td></tr>)}
-          </tbody></table></div>{history.value?.length === 0 && <p>아직 주문 내역이 없습니다.</p>}
+          </tbody></table></div>{history?.length === 0 && <p>아직 주문 내역이 없습니다.</p>}
         </section></>}
   </>;
 }

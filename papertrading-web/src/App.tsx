@@ -7,6 +7,7 @@ import { useMemberSession } from './features/member/useMemberSession';
 import { useTradingDemo } from './features/trading/useTradingDemo';
 import { isLiveMarket } from './features/market/useMarketFeed';
 import { displayAmount, usePaperQuery, type Portfolio } from './features/trading/paperApi';
+import { orderMessage, useOrderStream } from './features/trading/useOrderStream';
 import { InvestorRankingsPage } from './pages/InvestorRankingsPage';
 import { PaperPortfolioPage } from './pages/PaperPortfolioPage';
 import { formatMoney } from './shared/format';
@@ -24,10 +25,17 @@ export default function App() {
   const session = useMemberSession();
   const [revision, setRevision] = useState(0);
   const loginId = session.member?.loginId;
+  const stream = useOrderStream(isLiveMarket ? loginId : undefined);
   const portfolio = usePaperQuery<Portfolio>(isLiveMarket && loginId ? '/api/trading/portfolio' : null, loginId, revision);
-  const trading = { loginId, portfolio: portfolio.value, refresh: () => setRevision(value => value + 1) };
+  const trading = { loginId, orders: stream.orders, disconnected: stream.disconnected, portfolio: portfolio.value, refresh: () => setRevision(value => value + 1) };
   const cash = isLiveMarket ? displayAmount(portfolio.value?.cashKrw, 'KRW') : formatMoney(demo.account.cash);
   const [toast, setToast] = useState('');
+  useEffect(() => {
+    const order = stream.latest;
+    if (order) setToast(order.asset + ' · ' + orderMessage(order));
+    else setToast('');
+    setRevision(value => value + 1);
+  }, [loginId, stream.orders]);
   useEffect(() => {
     if (!toast) return;
     const timeout = window.setTimeout(() => setToast(''), 5000);
@@ -43,7 +51,7 @@ export default function App() {
       <Route path="/markets/trading-data" element={<MarketsPage demo={demo} />} />
       <Route path="/markets/:symbol" element={<TradePage session={trading} demo={demo} onSuccess={setToast} />} />
       <Route path="/portfolio" element={isLiveMarket
-        ? <PaperPortfolioPage session={trading} revision={revision} error={portfolio.error} />
+        ? <PaperPortfolioPage session={trading} error={portfolio.error} />
         : <PortfolioPage demo={demo} />} />
       {isLiveMarket && <Route path="/rankings" element={<InvestorRankingsPage />} />}
       <Route path="/member" element={<MemberPage mode="login" session={session} />} />
