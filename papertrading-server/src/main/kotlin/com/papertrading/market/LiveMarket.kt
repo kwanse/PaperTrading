@@ -6,7 +6,7 @@ import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 
 data class Level(val price: BigDecimal, val quantity: BigDecimal)
-data class Book(val bids: List<Level>, val asks: List<Level>, val time: Long)
+data class Book(val bids: List<Level>, val asks: List<Level>, val time: Long, val receivedAt: Long = time)
 data class Trade(val id: String, val price: BigDecimal, val quantity: BigDecimal, val time: Long, val side: String)
 data class Ticker(
     val symbol: String, val price: BigDecimal, val high: BigDecimal, val low: BigDecimal,

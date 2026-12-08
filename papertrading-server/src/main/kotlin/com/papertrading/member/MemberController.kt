@@ -70,7 +70,7 @@ class MemberController(private val members: MemberService) {
 
 }
 
-private fun sessionMemberId(request: HttpServletRequest) =
-    request.getSession(false)?.getAttribute(SESSION_MEMBER_ID) as UUID?
+internal fun jakarta.servlet.http.HttpSession.signedInMember() = getAttribute(SESSION_MEMBER_ID) as UUID?
+private fun sessionMemberId(request: HttpServletRequest) = request.getSession(false)?.signedInMember()
 
 internal fun HttpServletRequest.requireMemberId(): UUID = sessionMemberId(this) ?: throw loginRequired()

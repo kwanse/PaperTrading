@@ -148,7 +148,7 @@ class ExchangeStreams(
                 val book = Book(
                     units.map { Level(decimal(it, "bid_price"), decimal(it, "bid_size")) },
                     units.map { Level(decimal(it, "ask_price"), decimal(it, "ask_size")) },
-                    minOf(body.required("timestamp").asLong(), clock.millis()),
+                    minOf(body.required("timestamp").asLong(), clock.millis()), clock.millis(),
                 )
                 state.put(book)
                 val previous = if (pair == "KRW-USDT") market.fxBook() else null

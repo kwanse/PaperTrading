@@ -1,5 +1,6 @@
 package com.papertrading.trading
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.papertrading.market.QuoteCurrency
 import java.math.BigDecimal
 import java.time.Instant
@@ -28,6 +29,10 @@ data class Receipt(
     val canceledQuantity: String? = null, val canceledAmount: String? = null,
     val exactGross: String? = null, val grossKrw: String? = null, val lastFillQuantity: String = "0",
 ) {
+    @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    val averagePriceKrw: String?
+        get() = grossKrw?.toBigDecimal()?.average(quantity.toBigDecimal())?.decimalText()
+
     fun active() = status == OrderStatus.OPEN || status == OrderStatus.PARTIALLY_FILLED
     fun pair() = if (market == QuoteCurrency.KRW) "KRW-$asset" else asset + "USDT"
 

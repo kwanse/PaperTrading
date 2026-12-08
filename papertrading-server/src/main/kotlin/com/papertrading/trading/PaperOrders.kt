@@ -25,7 +25,7 @@ private data class Posting(val balance: Balance, val disposal: Boolean, val prof
 class PaperOrders(
     private val jdbc: JdbcClient, private val balances: PaperBalances, private val quotes: TradingQuotes,
     private val transactions: TransactionTemplate, mapper: ObjectMapper, private val clock: Clock,
-    private val events: ApplicationEventPublisher? = null,
+    private val events: ApplicationEventPublisher? = null, private val timings: OrderTimings? = null,
 ) {
     private val ledger = OrderLedger(jdbc, mapper)
 
@@ -128,6 +128,7 @@ class PaperOrders(
         val updated = receipt.execute(plan, clock.instant())
         ledger.save(member, updated)
         ledger.recordFills(member, updated, plan)
+        timings?.track(member, updated, plan.receivedAt)
         postings(account, terms, plan.aggregate()).forEach { post(member, updated, it) }
         return updated
     }

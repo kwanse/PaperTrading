@@ -157,7 +157,7 @@ class TradingQuotes(private val market: LiveMarket, private val catalog: MarketC
             if (quantity.compareTo(wanted) == 0) { exhausted = true; break }
         }
         if (legs.isEmpty()) throw QuoteUnavailable("현재 호가로 체결할 수 없습니다.")
-        return FillPlan(legs, left, exhausted)
+        return FillPlan(legs, left, exhausted, book.receivedAt)
     }
 
 }
@@ -197,7 +197,7 @@ private class FillTotals(previous: Receipt?) {
 
 internal data class FillLeg(val price: BigDecimal, val quote: ExecutionQuote, val used: UsedDepth)
 
-internal data class FillPlan(val legs: List<FillLeg>, val remaining: BigDecimal, val complete: Boolean) {
+internal data class FillPlan(val legs: List<FillLeg>, val remaining: BigDecimal, val complete: Boolean, val receivedAt: Long) {
     fun aggregate(): ExecutionQuote = legs.first().quote.copy(
         gross = legs.sumOf { it.quote.gross }, fee = legs.sumOf { it.quote.fee },
         quantity = legs.sumOf { it.quote.quantity }, received = legs.sumOf { it.quote.received },

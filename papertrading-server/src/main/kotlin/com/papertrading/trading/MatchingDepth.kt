@@ -40,7 +40,7 @@ internal class MatchingDepth {
             asks = advance(asks, book.asks)
             last = book
         }
-        return DepthSnapshot(book.time, bids, asks)
+        return DepthSnapshot(book.time, bids, asks, book.receivedAt)
     }
 
     private fun advance(old: Map<BigDecimal, DepthLevel>, levels: List<Level>) =
@@ -57,5 +57,5 @@ internal class MatchingDepth {
 }
 
 internal data class DepthSnapshot(
-    val time: Long, val bids: Map<BigDecimal, DepthLevel>, val asks: Map<BigDecimal, DepthLevel>,
+    val time: Long, val bids: Map<BigDecimal, DepthLevel>, val asks: Map<BigDecimal, DepthLevel>, val receivedAt: Long,
 )

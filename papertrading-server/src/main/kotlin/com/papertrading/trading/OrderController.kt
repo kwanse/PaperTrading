@@ -8,6 +8,8 @@ import org.springframework.http.MediaType.APPLICATION_JSON_VALUE
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
 
+data class OrderAcknowledgment(val requestId: UUID)
+
 @RestController
 @RequestMapping("/api/trading")
 class OrderController(private val orders: PaperOrders, private val quotes: TradingQuotes) {
@@ -18,8 +20,12 @@ class OrderController(private val orders: PaperOrders, private val quotes: Tradi
     }
 
     @PostMapping("/orders", consumes = [APPLICATION_JSON_VALUE])
-    fun submit(@RequestBody order: OrderRequest, request: HttpServletRequest) =
-        orders.submit(request.requireMemberId(), order)
+    fun submit(@RequestBody order: OrderRequest, request: HttpServletRequest): ResponseEntity<*> {
+        val receipt = orders.submit(request.requireMemberId(), order)
+        if (receipt.status == OrderStatus.REJECTED)
+            return ResponseEntity.unprocessableEntity().body(mapOf("message" to receipt.message))
+        return ResponseEntity.accepted().body(OrderAcknowledgment(receipt.requestId))
+    }
 
     @GetMapping("/orders/{id}")
     fun result(@PathVariable id: UUID, request: HttpServletRequest) =
@@ -27,7 +33,7 @@ class OrderController(private val orders: PaperOrders, private val quotes: Tradi
 
     @DeleteMapping("/orders/{id}")
     fun cancel(@PathVariable id: UUID, request: HttpServletRequest) =
-        orders.cancel(request.requireMemberId(), id)
+        OrderAcknowledgment(orders.cancel(request.requireMemberId(), id).requestId)
 
     @GetMapping("/orders")
     fun history(request: HttpServletRequest) = orders.history(request.requireMemberId())
