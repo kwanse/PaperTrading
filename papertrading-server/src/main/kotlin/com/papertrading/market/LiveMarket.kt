@@ -21,6 +21,7 @@ data class MarketChange(val symbol: String? = null, val advance: TradeAdvance? =
         return symbol == null || symbol == selection
     }
 }
+data class OrderBookChanged(val pair: String, val fxRecovered: Boolean = false)
 data class TradeAdvance(val previousId: String, val trade: Trade)
 
 class CandleTicks(private val earlier: List<Bar>, private val latest: Bar?, val trades: List<Trade>) {

@@ -86,11 +86,7 @@ class ValuationFeed(
     fun subscribeHoldings() {
         val assets = jdbc.sql("SELECT DISTINCT asset FROM paper_balances WHERE quantity > 0 AND asset NOT IN ('KRW','USDT')")
             .query(String::class.java).list()
-        val openPairs = jdbc.sql("""
-            SELECT DISTINCT CASE WHEN receipt->>'market' = 'KRW' THEN 'KRW-' || asset ELSE asset || 'USDT' END
-            FROM paper_open_orders JOIN paper_orders USING (member_id, request_id)
-        """.trimIndent()).query(String::class.java).list()
-        market.heldSymbols = (assets.map { pair(key(it)) } + openPairs).toSet()
+        market.heldSymbols = assets.map { pair(key(it)) }.toSet()
     }
 
     @Scheduled(fixedDelay = 1000)
@@ -154,7 +150,7 @@ class PaperPortfolio(
         val profit = total?.minus(INITIAL_KRW)
         val fees = jdbc.sql("""
             SELECT coalesce(sum((receipt->>'feeKrw')::numeric), 0), coalesce(sum((receipt->>'feeUsdt')::numeric), 0)
-            FROM paper_orders WHERE member_id = ? AND filled
+            FROM paper_orders WHERE member_id = ?
         """.trimIndent()).param(member).query { row, _ ->
             row.getBigDecimal(1).decimalText() to row.getBigDecimal(2).decimalText()
         }.single()
