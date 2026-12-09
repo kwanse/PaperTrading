@@ -1,12 +1,10 @@
 package com.papertrading.trading
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.market.QuoteCurrency
 import com.papertrading.member.loginRequired
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.slf4j.LoggerFactory
-import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.server.ResponseStatusException
@@ -17,216 +15,169 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
-data class OrderRequest(
-    val requestId: UUID, val asset: String, val side: Side, val quantity: String? = null,
-    val amount: String? = null, val market: QuoteCurrency = defaultMarket(asset),
-    val amountCurrency: QuoteCurrency? = null, val limitPriceKrw: String? = null,
-) {
-    fun terms() = OrderTerms(asset, side, quantity, amount, market, amountCurrency ?: market)
-}
-
-enum class OrderStatus { FILLED, OPEN, REJECTED, CANCELED }
-
-data class Receipt(
-    val requestId: UUID, val asset: String, val side: Side, val quantity: String,
-    val filled: Boolean, val message: String, val settledAt: Instant,
-    val quote: QuoteView?, val feeUsdt: String, val feeKrw: String,
-    val amount: String? = null, val market: QuoteCurrency = defaultMarket(asset),
-    val amountCurrency: QuoteCurrency = market,
-    val status: OrderStatus = if (filled) OrderStatus.FILLED else OrderStatus.REJECTED,
-    val limitPriceKrw: String? = null, val submittedAt: Instant = settledAt,
-)
-
-private data class OpenOrder(val member: UUID, val receipt: Receipt, val price: BigDecimal, val amount: BigDecimal?) {
-    fun terms() = OrderTerms(receipt.asset, receipt.side, receipt.quantity.takeIf { amount == null },
-        amount?.decimalText(), receipt.market, receipt.market)
-}
-
+data class QueuedOrder(val member: UUID, val id: UUID, val pair: String, val side: Side,
+                       val price: BigDecimal, val priority: Long)
+data class RemovedOrder(val member: UUID, val id: UUID, val pair: String)
 private data class Posting(val balance: Balance, val disposal: Boolean, val profit: BigDecimal)
 
 @Service
 class PaperOrders(
     private val jdbc: JdbcClient, private val balances: PaperBalances, private val quotes: TradingQuotes,
-    private val transactions: TransactionTemplate, private val mapper: ObjectMapper, private val clock: Clock,
+    private val transactions: TransactionTemplate, private val ledger: OrderLedger, private val clock: Clock,
+    private val events: ApplicationEventPublisher? = null, private val timings: OrderTimings? = null,
 ) {
-    private val logger = LoggerFactory.getLogger(javaClass)
+
+    fun preview(member: UUID, terms: OrderTerms): QuoteView {
+        val used = ledger.used(member, terms.market.pairFor(terms.asset), terms.side)
+        return quotes.plan(terms, null, used).aggregate().view()
+    }
 
     fun submit(member: UUID, order: OrderRequest): Receipt {
         val terms = order.terms()
-        val requested = terms.requested()
-        previous(member, order)?.let { return it }
-        val limitPrice = order.limitPriceKrw?.let {
+        val requested = terms.requested().decimalText()
+        val price = order.limitPriceKrw?.let {
             require(decimalInput.matches(it) && it.toBigDecimal().signum() > 0) { "유효한 원화 지정가를 입력하세요." }
             it.toBigDecimal()
         }
-        val limit = limitPrice?.let { quotes.prepareLimit(terms, it) }
-        val executionTerms = limit?.amount?.let {
-            terms.copy(amount = it.decimalText(), amountCurrency = terms.market)
-        } ?: terms
-        var reason = ""
-        val quote = try {
-            quotes.capture(executionTerms, limit?.price)
-        } catch (failure: QuoteUnavailable) {
-            reason = failure.message.orEmpty()
-            null
-        }
-
         return transactions.execute {
-            lockAccount(member)
+            if (!lockAccount(member)) throw loginRequired()
             previous(member, order)?.let { return@execute it }
             val now = clock.instant()
-            val account = availableAccount(member)
-            val reservedAsset = if (terms.side == Side.BUY) terms.market.name else terms.asset
-            val canReserve = limit == null || (account[reservedAsset]?.quantity ?: ZERO) >= limit.reserve
-            val execution = quote?.takeIf { fresh(it, now) && canReserve }
-            val postings = execution?.let { postings(member, account, terms, it) }
-            val status = when {
-                postings != null -> OrderStatus.FILLED
-                limit != null && canReserve && execution == null -> OrderStatus.OPEN
-                else -> OrderStatus.REJECTED
+            val initial = Receipt(order.requestId, terms.asset, terms.side, "0", false, "주문 접수", now, null, "0", "0",
+                requested.takeIf { terms.amount != null }, terms.market, terms.amountCurrency, OrderStatus.OPEN,
+                price?.decimalText(), requestedQuantity = requested.takeIf { terms.quantity != null })
+            val account = balances.forMember(member).associateBy { it.asset }
+            val asset = if (terms.side == Side.BUY) terms.market.name else terms.asset
+            val available = (account[asset]?.quantity ?: ZERO) - (balances.reserved(member)[asset] ?: ZERO)
+            if (price != null) {
+                val limit = quotes.prepareLimit(terms, price)
+                if (available < limit.reserve) return@execute reject(member, initial, "주문 가능 잔액이 부족합니다.")
+                val receipt = initial.copy(remainingQuantity = initial.requestedQuantity, budgetRateKrw = limit.fx.decimalText(),
+                    remainingAmount = limit.amount?.decimalText(), message = "지정가 주문 접수 · 미체결")
+                ledger.save(member, receipt)
+                val priority = jdbc.sql("""
+                    INSERT INTO paper_open_orders(member_id, request_id, limit_price, quote_amount, reserved_asset, reserved_quantity)
+                    VALUES (?, ?, ?, ?, ?, ?) RETURNING priority
+                """.trimIndent()).params(member, order.requestId, limit.price, limit.amount, asset, limit.reserve)
+                    .query(Long::class.java).single()
+                events?.publishEvent(QueuedOrder(member, order.requestId, receipt.pair(), terms.side, limit.price, priority))
+                return@execute receipt
             }
-            val message = when {
-                status == OrderStatus.FILLED -> "체결 완료"
-                status == OrderStatus.OPEN -> "지정가 주문 접수 · 미체결"
-                !canReserve || execution != null -> "주문 가능 잔액이 부족합니다."
-                quote == null -> reason
-                else -> "호가가 만료되었습니다."
+            val plan = try {
+                quotes.plan(terms, null, ledger.used(member, initial.pair(), terms.side))
+            } catch (failure: QuoteUnavailable) {
+                return@execute reject(member, initial, failure.message.orEmpty())
             }
-            val initial = Receipt(order.requestId, order.asset, order.side,
-                requested.decimalText().takeIf { order.quantity != null } ?: "0", false, message, now, null, "0", "0",
-                requested.decimalText().takeIf { order.amount != null }, order.market, terms.amountCurrency,
-                status, limitPrice?.decimalText())
-            val receipt = if (postings != null) filledReceipt(initial, execution, now) else initial
-            record(member, receipt)
-            if (status == OrderStatus.OPEN && limit != null) {
-                jdbc.sql("""
-                    INSERT INTO paper_open_orders
-                        (member_id, request_id, limit_price, quote_amount, reserved_asset, reserved_quantity)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """.trimIndent()).params(member, order.requestId, limit.price, limit.amount, reservedAsset, limit.reserve)
-                    .update()
+            val execution = plan.aggregate()
+            val required = when {
+                terms.side == Side.SELL -> terms.requested()
+                terms.amount != null && !plan.complete -> {
+                    val gross = execution.gross + plan.remaining
+                    gross + if (terms.market == QuoteCurrency.KRW) (gross * execution.rate).setScale(8, RoundingMode.HALF_UP) else ZERO
+                }
+                else -> execution.spent
             }
-            postings?.forEach { post(member, receipt, it) }
-            receipt
+            if (available < required) return@execute reject(member, initial, "주문 가능 잔액이 부족합니다.")
+            settle(member, initial.copy(version = 0), terms, plan, account)
         }!!
     }
 
-    private fun fresh(quote: ExecutionQuote, now: Instant) =
-        now.toEpochMilli() - quote.observedAt in 0..QUOTE_LIFETIME_MS
+    private fun reject(member: UUID, receipt: Receipt, reason: String) =
+        receipt.copy(status = OrderStatus.REJECTED, message = reason).also { ledger.save(member, it) }
 
-    // Reservations affect affordability. Settlement still posts to the full ledger balance.
-    private fun availableAccount(member: UUID, except: UUID? = null): Map<String, Balance> {
-        val reservations = balances.reserved(member, except)
-        return balances.forMember(member).associate { balance ->
-            balance.asset to balance.copy(quantity = balance.quantity - (reservations[balance.asset] ?: ZERO))
-        }
-    }
+    internal fun queued(): List<QueuedOrder> = jdbc.sql("""
+        SELECT p.*, o.asset, o.side, o.receipt->>'market' AS market FROM paper_open_orders p
+        JOIN paper_orders o USING(member_id, request_id) ORDER BY p.priority
+    """.trimIndent()).query { row, _ ->
+        val asset = row.getString("asset")
+        val pair = if (row.getString("market") == "KRW") "KRW-$asset" else asset + "USDT"
+        QueuedOrder(row.getObject("member_id", UUID::class.java), row.getObject("request_id", UUID::class.java),
+            pair, Side.valueOf(row.getString("side")), row.getBigDecimal("limit_price"), row.getLong("priority"))
+    }.list()
 
-    private fun filledReceipt(receipt: Receipt, quote: ExecutionQuote, now: Instant): Receipt {
-        val feeUsdt = quote.feeUsdt()
-        val feeKrw = if (quote.feeAsset == "KRW") quote.fee else feeUsdt * quote.fxBid
-        return receipt.copy(quantity = quote.quantity.decimalText(), filled = true, status = OrderStatus.FILLED,
-            message = "체결 완료", settledAt = now, quote = quote.view(),
-            feeUsdt = feeUsdt.decimalText(), feeKrw = feeKrw.decimalText())
-    }
-
-    @Scheduled(fixedDelay = 1000)
-    fun matchOpenOrders() {
-        val open = jdbc.sql("""
-            SELECT p.member_id, o.receipt, p.limit_price, p.quote_amount
-            FROM paper_open_orders p JOIN paper_orders o USING (member_id, request_id)
-            ORDER BY p.last_checked_at NULLS FIRST, o.settled_at, p.request_id LIMIT 100
-        """.trimIndent()).query { row, _ ->
-            OpenOrder(row.getObject(1, UUID::class.java), mapper.readValue(row.getString(2), Receipt::class.java),
-                row.getBigDecimal(3), row.getBigDecimal(4))
-        }.list()
-        open.forEach { order ->
-            try {
-                match(order)
-            } catch (failure: RuntimeException) {
-                logger.warn("미체결 주문 확인 실패: {}", order.receipt.requestId, failure)
-            }
-        }
-    }
-
-    private fun match(order: OpenOrder) {
-        val terms = order.terms()
-        val quote = try {
-            quotes.capture(terms, order.price)
+    internal fun match(order: QueuedOrder): Boolean = transactions.execute {
+        if (!lockAccount(order.member)) return@execute false
+        val receipt = ledger.receipt(order.member, order.id) ?: return@execute false
+        if (!receipt.active()) return@execute false
+        val terms = OrderTerms(receipt.asset, receipt.side, receipt.remainingQuantity,
+            receipt.remainingAmount, receipt.market, receipt.market)
+        val plan = try {
+            quotes.plan(terms, order.price, ledger.used(order.member, order.pair, order.side), receipt)
         } catch (_: QuoteUnavailable) {
-            null
-        } catch (_: IllegalArgumentException) {
-            // A previously supported pair may be temporarily absent from the catalog.
-            null
+            return@execute true
         }
-        transactions.executeWithoutResult {
-            lockAccount(order.member)
-            val id = order.receipt.requestId
-            val now = clock.instant()
-            val active = jdbc.sql("""
-                UPDATE paper_open_orders SET last_checked_at = ? WHERE member_id = ? AND request_id = ?
-            """.trimIndent()).params(now.atOffset(ZoneOffset.UTC), order.member, id).update()
-            if (active == 0 || quote == null || !fresh(quote, now)) return@executeWithoutResult
-            val account = availableAccount(order.member, id)
-            val postings = postings(order.member, account, terms, quote) ?: return@executeWithoutResult
-            val receipt = filledReceipt(order.receipt, quote, now)
-            close(order.member, receipt)
-            postings.forEach { post(order.member, receipt, it) }
+        val account = balances.forMember(order.member).associateBy { it.asset }
+        val updated = settle(order.member, receipt, terms, plan, account)
+        if (!updated.active()) {
+            removeReservation(order.member, updated)
+        } else {
+            val remaining = updated.remainingAmount?.toBigDecimal()
+            val reserve = if (terms.side == Side.SELL) plan.remaining else {
+                val spentGross = updated.quote!!.amount.toBigDecimal()
+                val maxGross = remaining?.plus(spentGross) ?: (updated.exactGross!!.toBigDecimal()
+                    + plan.remaining * order.price).setScale(8, RoundingMode.UP)
+                val feeLeft = if (terms.market == QuoteCurrency.KRW)
+                    (maxGross * plan.legs.first().quote.rate).setScale(8, RoundingMode.HALF_UP) - updated.quote.fee.toBigDecimal()
+                else ZERO
+                maxGross - spentGross + feeLeft
+            }
+            jdbc.sql("UPDATE paper_open_orders SET quote_amount = ?, reserved_quantity = ? WHERE member_id = ? AND request_id = ?")
+                .params(remaining, reserve, order.member, order.id).update()
         }
+        updated.active()
+    }!!
+
+    private fun settle(member: UUID, receipt: Receipt, terms: OrderTerms, plan: FillPlan, account: Map<String, Balance>): Receipt {
+        val updated = receipt.execute(plan, clock.instant())
+        ledger.save(member, updated)
+        ledger.recordFills(member, updated, plan)
+        timings?.track(member, updated, plan.receivedAt)
+        postings(account, terms, plan.aggregate()).forEach { post(member, updated, it) }
+        return updated
     }
 
     fun result(member: UUID, id: UUID): Receipt =
-        findReceipt(member, id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "주문이 없습니다.")
+        ledger.receipt(member, id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "주문이 없습니다.")
 
     fun cancel(member: UUID, id: UUID): Receipt = transactions.execute {
-        lockAccount(member)
+        if (!lockAccount(member)) throw loginRequired()
         val receipt = result(member, id)
-        if (receipt.status != OrderStatus.OPEN) return@execute receipt
-        receipt.copy(status = OrderStatus.CANCELED, message = "주문 취소", settledAt = clock.instant())
-            .also { close(member, it) }
+        if (!receipt.active()) return@execute receipt
+        receipt.cancel(clock.instant()).also {
+            ledger.save(member, it)
+            removeReservation(member, it)
+        }
     }!!
 
-    private fun close(member: UUID, receipt: Receipt) {
+    private fun removeReservation(member: UUID, receipt: Receipt) {
         jdbc.sql("DELETE FROM paper_open_orders WHERE member_id = ? AND request_id = ?")
             .params(member, receipt.requestId).update()
-        jdbc.sql("""
-            UPDATE paper_orders SET quantity = ?, filled = ?, settled_at = ?, receipt = CAST(? AS jsonb)
-            WHERE member_id = ? AND request_id = ?
-        """.trimIndent()).params(receipt.quantity.toBigDecimal(), receipt.filled,
-            receipt.settledAt.atOffset(ZoneOffset.UTC), mapper.writeValueAsString(receipt), member, receipt.requestId).update()
+        events?.publishEvent(RemovedOrder(member, receipt.requestId, receipt.pair()))
     }
 
-    private fun lockAccount(member: UUID) {
+    private fun lockAccount(member: UUID): Boolean =
         jdbc.sql("SELECT member_id FROM paper_balances WHERE member_id = ? AND asset = 'KRW' FOR UPDATE")
-            .param(member).query(UUID::class.java).optional().orElseThrow(::loginRequired)
-    }
-
-    private fun findReceipt(member: UUID, id: UUID): Receipt? =
-        jdbc.sql("SELECT receipt FROM paper_orders WHERE member_id = ? AND request_id = ?")
-            .params(member, id).query { row, _ -> mapper.readValue(row.getString(1), Receipt::class.java) }
-            .optional().orElse(null)
+            .param(member).query(UUID::class.java).optional().isPresent
 
     private fun previous(member: UUID, order: OrderRequest): Receipt? {
-        val receipt = findReceipt(member, order.requestId) ?: return null
+        val receipt = ledger.receipt(member, order.requestId) ?: return null
         val sameLimit = if (receipt.limitPriceKrw == null) order.limitPriceKrw == null
             else order.limitPriceKrw?.toBigDecimalOrNull()?.compareTo(receipt.limitPriceKrw.toBigDecimal()) == 0
         if (!sameLimit || receipt.asset != order.asset || receipt.side != order.side ||
             receipt.market != order.market || receipt.amountCurrency != (order.amountCurrency ?: order.market) || (receipt.amount == null) != (order.amount == null) ||
-            (receipt.amount ?: receipt.quantity).toBigDecimal().compareTo(order.terms().requested()) != 0) {
+            (receipt.amount ?: receipt.requestedQuantity!!).toBigDecimal().compareTo(order.terms().requested()) != 0) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "같은 주문 ID로 주문 내용을 바꿀 수 없습니다.")
         }
         return receipt
     }
 
-    private fun postings(member: UUID, available: Map<String, Balance>, terms: OrderTerms, quote: ExecutionQuote): List<Posting>? {
+    private fun postings(account: Map<String, Balance>, terms: OrderTerms, quote: ExecutionQuote): List<Posting> {
         val won = terms.market == QuoteCurrency.KRW
         val quoteAsset = terms.market.name
         val buy = terms.side == Side.BUY
         val debitAsset = if (buy) quoteAsset else terms.asset
         val creditAsset = if (buy) terms.asset else quoteAsset
         val spent = quote.spent
-        if ((available[debitAsset]?.quantity ?: ZERO) < spent) return null
-        val account = balances.forMember(member).associateBy { it.asset }
         val debit = account.getValue(debitAsset)
 
         val grossKrw = if (won) quote.gross else quote.gross * quote.fxBid
@@ -247,15 +198,6 @@ class PaperOrders(
         return listOf(Posting(remaining, debitAsset != "KRW", profit), Posting(acquired, false, ZERO))
     }
 
-    private fun record(member: UUID, receipt: Receipt) {
-        jdbc.sql("""
-            INSERT INTO paper_orders (member_id, request_id, asset, side, quantity, filled, settled_at, receipt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
-        """.trimIndent()).params(member, receipt.requestId, receipt.asset, receipt.side.name,
-            receipt.quantity.toBigDecimal(), receipt.filled, receipt.settledAt.atOffset(ZoneOffset.UTC),
-            mapper.writeValueAsString(receipt)).update()
-    }
-
     private fun post(member: UUID, receipt: Receipt, posting: Posting) {
         val balance = posting.balance
         jdbc.sql("""
@@ -265,13 +207,11 @@ class PaperOrders(
         """.trimIndent()).params(member, balance.asset, balance.quantity, balance.costKrw, balance.realizedKrw).update()
         jdbc.sql("""
             INSERT INTO paper_entries (member_id, request_id, asset, settled_at, disposal,
-                                       quantity, cost_krw, realized_krw, realized_change)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                       quantity, cost_krw, realized_krw, realized_change, order_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """.trimIndent()).params(member, receipt.requestId, balance.asset, receipt.settledAt.atOffset(ZoneOffset.UTC),
-            posting.disposal, balance.quantity, balance.costKrw, balance.realizedKrw, posting.profit).update()
+            posting.disposal, balance.quantity, balance.costKrw, balance.realizedKrw, posting.profit, receipt.version).update()
     }
 
-    fun history(member: UUID): List<Receipt> =
-        jdbc.sql("SELECT receipt FROM paper_orders WHERE member_id = ? ORDER BY settled_at DESC, request_id")
-            .param(member).query { row, _ -> mapper.readValue(row.getString(1), Receipt::class.java) }.list()
+    fun history(member: UUID) = ledger.history(member)
 }

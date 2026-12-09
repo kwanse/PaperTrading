@@ -107,7 +107,10 @@ class ExchangeStreams(
                     Source.WEBSOCKET, body["E"].asLong())))
                 state.put(bar)
             }
-            stream.contains("@depth") -> state.put(Book(levels(body["bids"]), levels(body["asks"]), clock.millis()))
+            stream.contains("@depth") -> {
+                state.put(Book(levels(body["bids"]), levels(body["asks"]), clock.millis()))
+                events.publishEvent(OrderBookChanged(symbol))
+            }
             stream.endsWith("@trade") -> {
                 val trade = Trade(body["t"].asText(), decimal(body, "p"), decimal(body, "q"),
                     body["T"].asLong(), if (body["m"].asBoolean()) "SELL" else "BUY")
@@ -145,10 +148,13 @@ class ExchangeStreams(
                 val book = Book(
                     units.map { Level(decimal(it, "bid_price"), decimal(it, "bid_size")) },
                     units.map { Level(decimal(it, "ask_price"), decimal(it, "ask_size")) },
-                    minOf(body.required("timestamp").asLong(), clock.millis()),
+                    minOf(body.required("timestamp").asLong(), clock.millis()), clock.millis(),
                 )
                 state.put(book)
+                val previous = if (pair == "KRW-USDT") market.fxBook() else null
                 if (pair == "KRW-USDT") market.putFxBook(book)
+                val fxRecovered = pair == "KRW-USDT" && (previous == null || book.time - previous.time > 10_000)
+                events.publishEvent(OrderBookChanged(pair, fxRecovered))
             }
             "ticker" -> state.put(Ticker(pair, decimal(body, "trade_price"), decimal(body, "high_price"),
                 decimal(body, "low_price"), decimal(body, "acc_trade_price_24h"),

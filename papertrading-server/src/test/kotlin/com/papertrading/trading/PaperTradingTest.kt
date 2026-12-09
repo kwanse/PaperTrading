@@ -44,6 +44,7 @@ class PaperTradingTest {
         override fun withZone(zone: java.time.ZoneId) = Clock.fixed(now, zone)
         override fun instant() = now
     }
+    private lateinit var quotes: TradingQuotes
     private lateinit var feed: ValuationFeed
     private lateinit var portfolio: PaperPortfolio
     private lateinit var rankings: InvestorRankings
@@ -64,7 +65,8 @@ class PaperTradingTest {
         Mockito.`when`(catalog.wonNames).thenReturn(mapOf("KRW-BTC" to "비트코인", "KRW-WON" to "원화 종목"))
         val mapper = jacksonObjectMapper().findAndRegisterModules()
         transactions = TransactionTemplate(DataSourceTransactionManager(source))
-        orders = PaperOrders(jdbc, balances, TradingQuotes(market, catalog, clock), transactions, mapper, clock)
+        quotes = TradingQuotes(market, catalog, clock)
+        orders = PaperOrders(jdbc, balances, quotes, transactions, OrderLedger(jdbc, mapper), clock)
         feed = ValuationFeed(market, jdbc, mapper, clock, catalog)
         portfolio = PaperPortfolio(balances, feed, jdbc, clock)
         rankings = InvestorRankings(jdbc, feed, clock, mapper)
@@ -98,29 +100,185 @@ class PaperTradingTest {
         assertThat(portfolio.view(member).available["KRW"]).isEqualTo("1000000")
         assertThat(orders.submit(member, order.copy(requestId = UUID.randomUUID())).status)
             .isEqualTo(OrderStatus.REJECTED)
-        orders.matchOpenOrders()
+        orders.queued().forEach { orders.match(it) }
         assertThat(orders.result(member, order.requestId).status).isEqualTo(OrderStatus.OPEN)
         market.putFxBook(book("1300"))
-        orders.matchOpenOrders()
+        orders.queued().forEach { orders.match(it) }
         val fill = orders.result(member, order.requestId)
         assertThat(fill.status).isEqualTo(OrderStatus.FILLED)
         assertThat(fill.quote?.price?.toBigDecimal()).isEqualByComparingTo("1300")
-        orders.matchOpenOrders()
+        orders.queued().forEach { orders.match(it) }
         assertThat(orders.submit(member, order)).isEqualTo(fill)
         assertThat(balances.reserved(member)).isEmpty()
     }
 
     @Test fun `immediately executable limit fills and canceled limit releases its reservation`() {
         val order = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "1400", limitPriceKrw = "1400")
-        assertThat(orders.submit(member, order).status).isEqualTo(OrderStatus.FILLED)
+        orders.submit(member, order)
+        orders.queued().forEach { orders.match(it) }
+        assertThat(orders.result(member, order.requestId).status).isEqualTo(OrderStatus.FILLED)
         val sell = OrderRequest(UUID.randomUUID(), "USDT", Side.SELL, quantity = "1", limitPriceKrw = "1500")
         assertThat(orders.submit(member, sell).status).isEqualTo(OrderStatus.OPEN)
         assertThat(submit("USDT", Side.SELL, "1").status).isEqualTo(OrderStatus.REJECTED)
         assertThat(orders.cancel(member, sell.requestId).status).isEqualTo(OrderStatus.CANCELED)
         market.putFxBook(book("1500"))
-        orders.matchOpenOrders()
+        orders.queued().forEach { orders.match(it) }
         assertThat(orders.result(member, sell.requestId).status).isEqualTo(OrderStatus.CANCELED)
         assertThat(submit("USDT", Side.SELL, "1").status).isEqualTo(OrderStatus.FILLED)
+    }
+
+    @Test fun `partial executions only spend new liquidity and cancellation releases only the remainder`() {
+        fun depth(size: String) {
+            market.putFxBook(Book(book("99").bids,
+                listOf(Level("100".toBigDecimal(), size.toBigDecimal())), clock.millis()))
+        }
+        depth("1")
+        val request = order("USDT", Side.BUY, "3").copy(limitPriceKrw = "100")
+        orders.submit(member, request)
+        val queued = orders.queued().single()
+        assertThat(orders.match(queued)).isTrue()
+        val first = orders.result(member, request.requestId)
+        assertThat(first.status).isEqualTo(OrderStatus.PARTIALLY_FILLED)
+        assertThat(first.quantity).isEqualTo("1")
+        assertThat(first.remainingQuantity).isEqualTo("2")
+        assertThat(balances.reserved(member)["KRW"]).isEqualByComparingTo("200")
+        assertThatThrownBy { orders.preview(member, request.terms()) }.isInstanceOf(QuoteUnavailable::class.java)
+        depth("1.0")
+        orders.match(queued)
+        assertThat(orders.submit(member, request)).isEqualTo(first)
+        depth("1.5")
+        assertThat(orders.preview(member, request.terms()).quantity).isEqualTo("0.5")
+        orders.match(queued)
+        val canceled = orders.cancel(member, request.requestId)
+        assertThat(canceled.quantity).isEqualTo("1.5")
+        assertThat(canceled.remainingQuantity).isEqualTo("0")
+        assertThat(canceled.canceledQuantity).isEqualTo("1.5")
+        assertThat(canceled.version).isEqualTo(4)
+        assertThat(orders.match(queued)).isFalse()
+        assertThat(quantity("USDT")).isEqualByComparingTo("1.5")
+        assertThat(quantity("KRW")).isEqualByComparingTo("9999850")
+        assertThat(balances.reserved(member)).isEmpty()
+        assertThat(jdbc.sql("SELECT count(*) FROM paper_fills").query(Int::class.java).single()).isEqualTo(2)
+        assertThat(jdbc.sql("SELECT count(*) FROM paper_order_events").query(Int::class.java).single()).isEqualTo(4)
+    }
+
+    @Test fun `budget partial fills preserve original request and use volume weighted prices`() {
+        fun ask(price: Int, size: Int) {
+            market.symbol("KRW-WON").put(Book(book("99").bids,
+                listOf(Level(price.toBigDecimal(), size.toBigDecimal())), clock.millis()))
+        }
+        val request = OrderRequest(UUID.randomUUID(), "WON", Side.BUY, amount = "190", market = QuoteCurrency.KRW,
+            limitPriceKrw = "100")
+        ask(100, 1)
+        orders.submit(member, request)
+        val queued = orders.queued().single()
+        orders.match(queued)
+        assertThat(orders.result(member, request.requestId).remainingAmount).isEqualTo("90")
+        assertThat(portfolio.view(member).feesKrw).isEqualTo("0.05")
+        ask(90, 1)
+        orders.match(queued)
+        val filled = orders.submit(member, request)
+        assertThat(filled.status).isEqualTo(OrderStatus.FILLED)
+        assertThat(filled.quantity).isEqualTo("2")
+        assertThat(filled.quote?.price).isEqualTo("95")
+        assertThat(filled.feeKrw).isEqualTo("0.095")
+        assertThat(balances.reserved(member)).isEmpty()
+    }
+
+    @Test fun `recovery restores price then time priority before consuming a visible level`() {
+        val lower = order("USDT", Side.BUY, "1").copy(limitPriceKrw = "100")
+        val first = lower.copy(requestId = UUID.randomUUID(), limitPriceKrw = "101")
+        val second = first.copy(requestId = UUID.randomUUID())
+        listOf(lower, first, second).forEach { orders.submit(member, it) }
+        val matcher = OrderMatcher(orders, quotes, market)
+        try {
+            matcher.restore()
+            market.putFxBook(Book(book("99").bids, listOf(Level(100.toBigDecimal(), 1.toBigDecimal())), clock.millis()))
+            matcher.changed(com.papertrading.market.OrderBookChanged("KRW-USDT"))
+            org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted {
+                assertThat(orders.result(member, first.requestId).status).isEqualTo(OrderStatus.FILLED)
+            }
+            assertThat(orders.result(member, lower.requestId).status).isEqualTo(OrderStatus.OPEN)
+            assertThat(orders.result(member, second.requestId).status).isEqualTo(OrderStatus.OPEN)
+        } finally {
+            matcher.stop()
+        }
+    }
+
+    @Test fun `a partial fill racing cancellation cannot debit the canceled remainder`() {
+        val request = order("USDT", Side.BUY, "3").copy(limitPriceKrw = "100")
+        orders.submit(member, request)
+        market.putFxBook(Book(book("99").bids, listOf(Level(100.toBigDecimal(), 1.toBigDecimal())), clock.millis()))
+        val queued = orders.queued().single()
+        orders.match(queued)
+        market.putFxBook(Book(book("99").bids, listOf(Level(100.toBigDecimal(), 2.toBigDecimal())), clock.millis()))
+        val race = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { pool ->
+            val match = pool.submit { race.await(); orders.match(queued) }
+            val cancel = pool.submit { race.await(); orders.cancel(member, request.requestId) }
+            match.get(5, TimeUnit.SECONDS)
+            cancel.get(5, TimeUnit.SECONDS)
+        }
+        val final = orders.result(member, request.requestId)
+        assertThat(final.status).isEqualTo(OrderStatus.CANCELED)
+        assertThat(final.quantity).isIn("1", "2")
+        assertThat(final.quantity.toBigDecimal() + final.canceledQuantity!!.toBigDecimal()).isEqualByComparingTo("3")
+        assertThat(quantity("USDT")).isEqualByComparingTo(final.quantity)
+        assertThat(orders.match(queued)).isFalse()
+        assertThat(balances.reserved(member)).isEmpty()
+    }
+
+    @Test fun `canceling a partially filled sale keeps only executed fees and profit in the rankings`() {
+        market.symbol("KRW-WON").put(book("100"))
+        orders.submit(member, order("WON", Side.BUY, "3").copy(market = QuoteCurrency.KRW))
+        val sell = order("WON", Side.SELL, "3").copy(market = QuoteCurrency.KRW, limitPriceKrw = "120")
+        orders.submit(member, sell)
+        val queued = orders.queued().single()
+        for (volume in listOf("1", "1.5")) {
+            market.symbol("KRW-WON").put(Book(listOf(Level(120.toBigDecimal(), volume.toBigDecimal())),
+                book("121").asks, clock.millis()))
+            orders.match(queued)
+        }
+        orders.cancel(member, sell.requestId)
+        assertThat(quantity("WON")).isEqualByComparingTo("1.5")
+        assertThat(portfolio.view(member).feesKrw).isEqualTo("0.24")
+        val realized = rankings.view("WON", RankingPeriod.MONTH, RankingBasis.REALIZED)
+        assertThat(realized.rows.single().profitKrw).isEqualTo("29.835")
+    }
+
+    @Test fun `existing receipts migrate with their original quantities and open budget reservations`() {
+        val schema = "legacy_orders"
+        jdbc.sql("CREATE SCHEMA legacy_orders").update()
+        val join = if ('?' in postgres.jdbcUrl) "&" else "?"
+        val source = DriverManagerDataSource(postgres.jdbcUrl + join + "currentSchema=$schema",
+            postgres.username, postgres.password)
+        val legacy = JdbcClient.create(source)
+        Flyway.configure().dataSource(source).schemas(schema).target("12").load().migrate()
+        val owner = legacy.sql("""
+            INSERT INTO members(login_id,password_hash,nickname) VALUES ('old','hash','이전') RETURNING member_id
+        """.trimIndent()).query(UUID::class.java).single()
+        val mapper = jacksonObjectMapper().findAndRegisterModules()
+        val filled = submit("USDT", Side.BUY, "2")
+        val requested = OrderRequest(UUID.randomUUID(), "USDT", Side.BUY, amount = "1200", limitPriceKrw = "1200")
+        val open = orders.submit(member, requested)
+        for (receipt in listOf(filled, open)) {
+            val json = mapper.valueToTree<com.fasterxml.jackson.databind.node.ObjectNode>(receipt)
+            json.remove(listOf("version", "requestedQuantity", "remainingAmount", "remainingQuantity",
+                "lastFillQuantity", "averagePriceKrw", "budgetRateKrw", "exactGross", "grossKrw"))
+            legacy.sql("""
+                INSERT INTO paper_orders VALUES (?, ?, 'USDT','BUY', ?, ?, now(), CAST(? AS jsonb))
+            """.trimIndent()).params(owner, receipt.requestId, receipt.quantity.toBigDecimal(), receipt.filled, json.toString()).update()
+        }
+        legacy.sql("""
+            INSERT INTO paper_open_orders(member_id,request_id,limit_price,quote_amount,reserved_asset,reserved_quantity)
+            VALUES (?, ?, 1200, 1200, 'KRW', 1200)
+        """.trimIndent()).params(owner, open.requestId).update()
+        Flyway.configure().dataSource(source).schemas(schema).load().migrate()
+        val migrated = OrderLedger(legacy, mapper)
+        assertThat(migrated.receipt(owner, filled.requestId)?.requestedQuantity).isEqualTo("2")
+        assertThat(migrated.receipt(owner, open.requestId)?.remainingAmount).isEqualTo("1200")
+        assertThat(legacy.sql("SELECT quantity FROM paper_fills").query(java.math.BigDecimal::class.java).single())
+            .isEqualByComparingTo("2")
     }
 
     @Test fun `won budget buys tether and the resulting balance immediately funds a bitcoin buy`() {
