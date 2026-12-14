@@ -3,6 +3,7 @@ package com.papertrading.api
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
+import com.papertrading.storage.CandleDayPublished
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.event.EventListener
@@ -78,12 +79,21 @@ class MarketSocket(
     }
 
     @EventListener
-    @Synchronized fun publish(change: MarketChange) {
+    @Synchronized fun publish(change: MarketChange) = broadcast(change)
+
+    @EventListener(CandleDayPublished::class)
+    @Synchronized fun refreshCandleHistory() {
+        queries.invalidateRecentCandles()
+        broadcast(MarketChange(), initial = true)
+    }
+
+    private fun broadcast(change: MarketChange, initial: Boolean = false) {
         val deliveries = mutableMapOf<Subscription, (Client) -> Unit>()
         for (client in clients.values) {
             val request = client.subscription ?: continue
             if (client.closing != null || !change.includes(request.symbol)) continue
-            val delivery = deliveries.getOrPut(request) { prepare(request, change) }
+            if (initial && request.symbol == null) continue
+            val delivery = deliveries.getOrPut(request) { prepare(request, change, initial) }
             // Each overview replaces the entire list, including the first frame after subscribing.
             if (request.symbol == null) client.pending.clear()
             if (!client.pending.offer(delivery)) {

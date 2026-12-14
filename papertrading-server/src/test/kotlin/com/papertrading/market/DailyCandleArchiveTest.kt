@@ -42,22 +42,22 @@ class DailyCandleArchiveTest {
             val transport = object : CandleObjectStorage by mock {
                 override fun put(key: CandleObjectKey, bytes: ByteArray): String {
                     assertThat(key.day).isEqualTo(day)
-                    assertThat(history.page(past)).isEmpty()
+                    assertThat(history.page(past).single().close.toInt()).isEqualTo(90)
                     DailyCandleCodec.decode(day, bytes) { received += key.symbol to it.close.intValueExact() }
                     if (key.symbol == "ETHUSDT" && interrupt) return "incomplete"
                     return mock.put(key, bytes)
                 }
             }
             val archive = DailyCandleArchive(store, transport, props, newClock) {}
-            assertThatThrownBy { archive.run {} }.hasMessageContaining("체크섬")
-            assertThat(history.page(past)).isEmpty()
+            assertThatThrownBy { archive.run(midnight) {} }.hasMessageContaining("체크섬")
+            assertThat(history.page(past).single().close.toInt()).isEqualTo(90)
             store.close()
             store = CandleStore(props, mapper, newClock)
             history = CandleHistory(store, mock, props, newClock)
-            assertThat(history.page(past)).isEmpty()
+            assertThat(history.page(past).single().close.toInt()).isEqualTo(90)
             interrupt = false
             val resumed = DailyCandleArchive(store, transport, props, newClock) {}
-            assertThat(resumed.run {}).isFalse() // Aggregation still owns the local rows.
+            assertThat(resumed.run(midnight) {}).isFalse() // Aggregation still owns the local rows.
             assertThat(received).containsExactly("BTCUSDT" to 90, "ETHUSDT" to 80, "ETHUSDT" to 80)
             val mixed = history.page(today)
             assertThat(mixed.map { it.time }).containsExactly(midnight - 1000, midnight)
@@ -65,7 +65,7 @@ class DailyCandleArchiveTest {
 
             val materializer = Materializer(store, newClock)
             while (materializer.next()) { }
-            assertThat(resumed.run {}).isTrue()
+            assertThat(resumed.run(midnight) {}).isTrue()
             assertThat(store.between(past.key, day, midnight)).isEmpty()
             assertThat(store.between(past.key, midnight, midnight + 1000)).hasSize(1)
             assertThat(received).hasSize(3)
@@ -87,7 +87,7 @@ class DailyCandleArchiveTest {
                     return mock.put(key, bytes)
                 }
             }
-            DailyCandleArchive(store, correctingTransport, props, nextClock) {}.run {}
+            DailyCandleArchive(store, correctingTransport, props, nextClock) {}.run(nextClock.millis()) {}
             assertThat(attempts).containsExactly(100, 150)
         } finally {
             store.close()

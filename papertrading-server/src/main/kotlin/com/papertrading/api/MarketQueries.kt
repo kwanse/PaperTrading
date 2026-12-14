@@ -3,11 +3,9 @@ package com.papertrading.api
 import com.papertrading.exchange.MarketCatalog
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
-import com.papertrading.storage.CandleDayPublished
 import com.papertrading.storage.CandleHistory
 import com.papertrading.storage.Journals
 import com.papertrading.storage.StorageJobs
-import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
 import java.time.Clock
 
@@ -48,7 +46,6 @@ class MarketQueries(
 ) {
     private val candles = LiveCandleSeries(history, live, clock)
 
-    @EventListener(CandleDayPublished::class)
     fun invalidateRecentCandles() = candles.invalidate()
 
     fun symbols() = catalog.symbols

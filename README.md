@@ -42,7 +42,9 @@ cd papertrading-server
 ```
 
 서버는 http://127.0.0.1:8080 에서 실행됩니다. 기본 모드에서는 당일 실측값을 서버 인스턴스 디스크의 RocksDB에서 조회합니다.
-UTC 자정에 전날 초봉을 종목별로 압축해 PackStorage로 이관합니다. 접속 주소는 `MARKET_PACK_STORAGE_URL`로 설정합니다.
+몇 시간 또는 며칠 후 재시작하면 바이낸스에서 중단 구간의 초봉을 자동으로 채웁니다.
+UTC 날짜가 끝나고 수집 대상 종목의 복구가 끝나면 초봉을 종목별로 압축해 PackStorage로 이관합니다.
+접속 주소는 `MARKET_PACK_STORAGE_URL`로 설정합니다.
 재시작·재배포 시 `papertrading-server/var/candles/`와 `papertrading-server/var/journal/`을 보존하세요.
 설정, 복구 방식, 메시지 규격은 [서버 README](papertrading-server/README.md)에 정리했습니다.
 

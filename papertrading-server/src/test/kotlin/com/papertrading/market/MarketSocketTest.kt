@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.api.MarketSocket
 import com.papertrading.exchange.ExchangeStreams
+import com.papertrading.storage.CandleDayPublished
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -45,6 +47,24 @@ class MarketSocketTest {
     @Autowired lateinit var handler: MarketSocket
     @Autowired lateinit var streams: ExchangeStreams
     @Autowired lateinit var mapper: ObjectMapper
+    @Autowired lateinit var events: ApplicationEventPublisher
+
+    @Test fun `a connected chart receives a fresh snapshot when recovered history is published`() {
+        val inbox = Inbox()
+        val socket = HttpClient.newHttpClient().newWebSocketBuilder()
+            .buildAsync(URI.create("ws://127.0.0.1:$port/ws/market"), inbox).join()
+        try {
+            socket.sendText("""{"symbol":"BTCUSDT","interval":"1H"}""", true).join()
+            val initial = inbox.next()
+            events.publishEvent(CandleDayPublished(0))
+            val refresh = inbox.next()
+            assertThat(refresh["type"].asText()).isEqualTo("snapshot")
+            assertThat(refresh["payload"]["symbol"].asText()).isEqualTo("BTCUSDT")
+            assertThat(refresh["sequence"].asLong()).isGreaterThan(initial["sequence"].asLong())
+        } finally {
+            socket.sendClose(WebSocket.NORMAL_CLOSURE, "").join()
+        }
+    }
 
     @Test fun `overview sends every symbol and keeps unchanged quotes in subsequent frames`() {
         val inbox = Inbox()

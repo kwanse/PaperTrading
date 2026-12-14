@@ -43,7 +43,7 @@ class PackCandleHistoryTest {
                     val record = JournalRecord(RecordKind.CANDLE, key.symbol, bar, Source.REST, 1)
                     writer.commit(UUID.randomUUID(), listOf(JournalEntry(1, record)))
                 }
-                DailyCandleArchive(store, storage, props, clock) {}.run {}
+                DailyCandleArchive(store, storage, props, clock) {}.run(today) {}
             }
             CandleStore(props, jacksonObjectMapper(), clock).use { store ->
                 val history = CandleHistory(store, storage, props, clock)
