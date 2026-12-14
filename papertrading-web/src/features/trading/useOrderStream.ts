@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { applyOrder } from './orderUpdates';
-import { decimal, type Receipt } from './paperApi';
+import { decimal, type Portfolio, type Receipt } from './paperApi';
 
 interface StreamState {
   member?: string;
+  portfolio?: Portfolio;
   orders?: readonly Receipt[];
   disconnected?: boolean;
   latest?: Receipt;
@@ -25,17 +26,23 @@ export function useOrderStream(member?: string) {
     let active = true;
     setState({ member });
     const stream = new EventSource('/api/trading/events');
+    stream.addEventListener('portfolio', event => {
+      if (active) {
+        const portfolio: Portfolio = JSON.parse(event.data);
+        setState(current => ({ ...current, member, portfolio }));
+      }
+    });
     stream.addEventListener('snapshot', event => {
       if (!active) return;
       const orders: Receipt[] = JSON.parse(event.data);
-      setState({ member, orders });
+      setState(current => ({ ...current, member, orders }));
     });
     stream.addEventListener('order', event => {
       if (!active) return;
       const { order: receipt, committedAt }: { order: Receipt; committedAt?: number } = JSON.parse(event.data);
       setState(current => {
         const orders = applyOrder(current.orders ?? [], receipt);
-        return orders === current.orders ? current : { member, orders, latest: receipt, committedAt };
+        return orders === current.orders ? current : { ...current, member, orders, latest: receipt, committedAt };
       });
     });
     stream.onopen = () => { if (active) setState(current => ({ ...current, disconnected: false })); };

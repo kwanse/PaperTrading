@@ -6,7 +6,7 @@ import { applyOrder } from './orderUpdates.ts';
 const open: Receipt = {
   requestId: 'btc-1', asset: 'BTC', market: 'USDT', side: 'BUY', version: 1,
   quantity: '0', requestedQuantity: '3', remainingQuantity: '3', lastFillQuantity: '0',
-  filled: false, status: 'OPEN', quote: null, message: '', feeKrw: '0', feeUsdt: '0',
+  filled: false, status: 'OPEN', quote: null, message: '', feeUsdt: '0',
   submittedAt: '2026-12-01T00:00:00Z', settledAt: '2026-12-01T00:00:00Z',
 };
 const partial: Receipt = { ...open, version: 2, status: 'PARTIALLY_FILLED',
