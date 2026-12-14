@@ -56,8 +56,9 @@ class MarketSocket(
         try {
             val request = mapper.readValue(message.payload, Subscription::class.java)
             val currency = QuoteCurrency.valueOf(request.currency)
+            require(currency == QuoteCurrency.USDT)
             val interval = Interval.parse(request.interval)
-            if (request.symbol != null && !request.symbol.startsWith("KRW-") && queries.symbols().isEmpty()) {
+            if (request.symbol != null && queries.symbols().isEmpty()) {
                 session.close(CloseStatus.SERVICE_OVERLOAD)
                 return
             }

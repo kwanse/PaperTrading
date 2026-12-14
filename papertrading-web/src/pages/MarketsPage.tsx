@@ -3,7 +3,7 @@ import { BarChart3, LayoutGrid } from 'lucide-react';
 import { Link, NavLink, useMatch, useSearchParams } from 'react-router-dom';
 import { PageHeading } from '../components/AppShell';
 import { MarketOverview } from '../features/market/MarketOverview';
-import { ExchangeMarketList, useWonMarkets } from '../features/market/ExchangeMarketList';
+import { ExchangeMarketList } from '../features/market/ExchangeMarketList';
 import { TradingData } from '../features/market/TradingData';
 import type { TradingDemo } from '../features/trading/useTradingDemo';
 import { MarketConnection } from '../features/market/MarketConnection';
@@ -15,7 +15,7 @@ export function MarketsPage({ demo }: { demo: TradingDemo }) {
   if (isLiveMarket && !isTradingData) return <ExchangeOverview demo={demo} />;
   return <>
     <PageHeading title="마켓" subtitle="새로운 기회를 발견하는 곳. 시장의 흐름을 한눈에 확인하세요."
-      statusLabel={isLiveMarket ? '바이낸스 · 원화 환산' : undefined} />
+      statusLabel={isLiveMarket ? '바이낸스 · USDT' : undefined} />
     <nav className="market-section-nav" aria-label="마켓 메뉴">
       <NavLink to="/markets" end>
         <LayoutGrid size={16} aria-hidden="true" />
@@ -31,7 +31,7 @@ export function MarketsPage({ demo }: { demo: TradingDemo }) {
 }
 
 function BinanceStatistics() {
-  const currency = 'KRW';
+  const currency = 'USDT';
   const { frame, connection } = useMarketOverview(currency);
   const coins = (frame?.tickers ?? []).map(tickerCoin);
   const marketCount = frame?.symbols?.length ?? coins.length;
@@ -44,11 +44,10 @@ function BinanceStatistics() {
 }
 
 function ExchangeOverview({ demo }: { demo: TradingDemo }) {
-  const won = useWonMarkets();
   const [params] = useSearchParams();
   const query = params.get('q') ?? '';
   return <div className="exchange-home">
     <div className="exchange-heading"><h1>거래소</h1><Link to="/markets/trading-data">시장 통계 ↗</Link></div>
-    <ExchangeMarketList key={query} demo={demo} won={won} initialQuery={query} />
+    <ExchangeMarketList key={query} demo={demo} initialQuery={query} />
   </div>;
 }

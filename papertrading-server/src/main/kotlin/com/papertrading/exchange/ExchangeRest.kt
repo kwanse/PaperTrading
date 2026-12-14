@@ -8,11 +8,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.time.Clock
 import java.time.Duration
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 
 fun epochMillis(value: Long): Long = if (value >= 100_000_000_000_000L) value / 1000 else value
 
@@ -31,9 +27,8 @@ fun archiveBar(line: String): Bar? {
 }
 
 @Component
-class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMapper, private val clock: Clock) {
+class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMapper) {
     private val binanceGate = RequestGate(150)
-    private val upbitGate = RequestGate(160)
 
     fun activeSymbols(): List<String> {
         val result = get("https://data-api.binance.vision/api/v3/exchangeInfo" +
@@ -52,41 +47,6 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
     fun trades(symbol: String): JsonNode = get(
         "https://data-api.binance.vision/api/v3/trades?symbol=$symbol&limit=100", binanceGate,
     )
-
-    fun wonMarkets(): Map<String, String> = get("https://api.upbit.com/v1/market/all", upbitGate)
-        .filter { it.required("market").asText().startsWith("KRW-") }
-        .associate { it.required("market").asText() to it.required("korean_name").asText() }
-
-    fun wonCandles(pair: String, interval: Interval, before: Long?, limit: Int): List<Bar> {
-        val path = when (interval) {
-            Interval.SECOND -> "seconds"
-            Interval.FIFTEEN_MINUTES -> "minutes/15"
-            Interval.HOUR -> "minutes/60"
-            Interval.FOUR_HOURS -> "minutes/240"
-            Interval.DAY -> "days"
-            Interval.WEEK -> "weeks"
-        }
-        val cursor = before?.let { "&to=" + Instant.ofEpochMilli(it) }.orEmpty()
-        return get("https://api.upbit.com/v1/candles/$path?market=$pair&count=$limit$cursor", upbitGate).map { row ->
-            fun amount(name: String) = row.required(name).asText().toBigDecimal()
-            val time = LocalDateTime.parse(row.required("candle_date_time_utc").asText())
-                .toInstant(ZoneOffset.UTC).toEpochMilli()
-            Bar(time, amount("opening_price"), amount("high_price"), amount("low_price"), amount("trade_price"),
-                amount("candle_acc_trade_volume"), amount("candle_acc_trade_price"),
-                complete = time + interval.seconds * 1000 <= clock.millis())
-        }.sortedBy { it.time }
-    }
-
-    fun rates(before: Long): List<JournalRecord> {
-        val to = Instant.ofEpochMilli(before).toString()
-        return get("https://api.upbit.com/v1/candles/seconds?market=KRW-USDT&count=200&to=$to", upbitGate)
-            .map { row ->
-                JournalRecord(RecordKind.FX, source = Source.REST, revision = clock.millis(),
-                    time = LocalDateTime.parse(row["candle_date_time_utc"].asText())
-                        .toInstant(ZoneOffset.UTC).toEpochMilli(),
-                    rate = row["trade_price"].asText().toBigDecimal())
-            }.sortedBy { it.time }
-    }
 
     private fun get(url: String, gate: RequestGate): JsonNode {
         gate.await()

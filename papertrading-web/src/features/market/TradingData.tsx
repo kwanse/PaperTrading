@@ -105,7 +105,7 @@ export function TradingData({ coins, marketCount = coins.length, currency = 'KRW
         section={section} currency={currency} />)}
     </div>
     <p className="ranking-note"><Info size={14} aria-hidden="true" />
-      {live ? '수집 중인 종목 기준입니다. 등락률은 USDT 기준이며 원화 가격은 현재 테더 가격으로 환산합니다.'
+      {live ? '바이낸스 USDT 현물 종목의 최근 24시간 기준입니다.'
         : '연습용 예시 시세입니다.'} Hot Coins는 24시간 거래대금 순입니다.
     </p>
   </section>;

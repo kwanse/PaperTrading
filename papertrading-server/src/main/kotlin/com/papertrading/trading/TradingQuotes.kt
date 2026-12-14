@@ -33,21 +33,16 @@ internal fun List<Level>.sweep(quantity: BigDecimal): BigDecimal? {
     return null
 }
 
-internal val WON_TRADING_RATE = BigDecimal("0.0005")
-
-internal fun defaultMarket(asset: String) = if (asset == "USDT") QuoteCurrency.KRW else QuoteCurrency.USDT
-internal fun QuoteCurrency.pairFor(asset: String) = if (this == QuoteCurrency.KRW) "KRW-$asset" else asset + "USDT"
-
 internal val decimalInput = Regex("""[0-9]{1,18}(\.[0-9]{1,8})?""")
 
 data class OrderTerms(
     val asset: String, val side: Side, val quantity: String? = null, val amount: String? = null,
-    val market: QuoteCurrency = defaultMarket(asset), val amountCurrency: QuoteCurrency = market,
+    val market: QuoteCurrency = QuoteCurrency.USDT, val amountCurrency: QuoteCurrency = market,
 ) {
     fun requested(): BigDecimal {
         require((quantity == null) != (amount == null)) { "주문 수량 또는 금액을 하나만 입력하세요." }
-        require(amountCurrency == market || (amount != null && amountCurrency == QuoteCurrency.KRW)) {
-            "이 거래쌍에 사용할 수 없는 주문 금액 단위입니다."
+        require(market == QuoteCurrency.USDT && amountCurrency == market && asset != "USDT") {
+            "바이낸스 USDT 현물 주문만 지원합니다."
         }
         require(amount == null || side == Side.BUY) { "매도할 수량을 입력하세요." }
         val input = (amount ?: quantity).orEmpty()
@@ -59,87 +54,64 @@ data class OrderTerms(
 data class ExecutionQuote(
     val gross: BigDecimal, val fee: BigDecimal, val rate: BigDecimal, val quantity: BigDecimal,
     val feeAsset: String, val received: BigDecimal, val spent: BigDecimal,
-    val fxBid: BigDecimal, val observedAt: Long,
+    val observedAt: Long,
 ) {
     fun feeUsdt(): BigDecimal = when (feeAsset) {
-        "KRW" -> fee.average(fxBid)
         "USDT" -> fee
         else -> fee * gross.average(quantity)
     }
     fun view() = QuoteView(
         gross.decimalText(), gross.average(quantity).decimalText(), rate.decimalText(),
-        fee.decimalText(), feeAsset, received.decimalText(), fxBid.decimalText(), observedAt,
+        fee.decimalText(), feeAsset, received.decimalText(), observedAt,
         quantity.decimalText(), spent.decimalText(),
     )
 }
 
 data class QuoteView(
     val amount: String, val price: String, val feeRate: String, val fee: String, val feeAsset: String,
-    val received: String, val usdtKrw: String, val observedAt: Long,
+    val received: String, val observedAt: Long,
     val quantity: String? = null, val spent: String? = null,
 )
 
 class QuoteUnavailable(message: String) : RuntimeException(message)
 
-data class LimitTerms(val price: BigDecimal, val amount: BigDecimal?, val reserve: BigDecimal, val fx: BigDecimal)
+data class LimitTerms(val price: BigDecimal, val amount: BigDecimal?, val reserve: BigDecimal)
 
 @Component
 class TradingQuotes(private val market: LiveMarket, private val catalog: MarketCatalog, private val clock: Clock) {
     private val depths = ConcurrentHashMap<String, MatchingDepth>()
 
     internal fun depth(pair: String): DepthSnapshot? = depths.computeIfAbsent(pair) { MatchingDepth() }.snapshot {
-        if (pair == "KRW-USDT") market.fxBook() else market.symbol(pair).book()
+        market.symbol(pair).book()
     }
 
     private fun pair(terms: OrderTerms): String {
-        val won = terms.market == QuoteCurrency.KRW
-        val pair = terms.market.pairFor(terms.asset)
-        require(if (won) terms.asset == "USDT" || pair in catalog.wonNames else catalog.contains(pair)) {
-            "지원하지 않는 거래쌍입니다."
-        }
+        val pair = terms.asset + "USDT"
+        require(catalog.contains(pair)) { "지원하지 않는 거래쌍입니다." }
         return pair
     }
 
-    fun prepareLimit(terms: OrderTerms, priceKrw: BigDecimal): LimitTerms {
+    fun prepareLimit(terms: OrderTerms, price: BigDecimal): LimitTerms {
         pair(terms)
-        val fx = if (terms.market == QuoteCurrency.KRW) BigDecimal.ONE else {
-            val book = market.fxBook()?.takeIf { it.freshAt(clock.millis()) }
-            book?.bids?.firstOrNull()?.price?.takeIf { it.signum() > 0 }
-                ?: throw QuoteUnavailable("테더 원화 환산 기준을 기다리고 있습니다.")
-        }
-        val rounding = if (terms.side == Side.BUY) RoundingMode.DOWN else RoundingMode.UP
-        val price = priceKrw.divide(fx, 24, rounding)
-        require(price.signum() > 0) { "지정가가 너무 작습니다." }
         val requested = terms.requested()
-        val amount = terms.amount?.let {
-            if (terms.amountCurrency == terms.market) requested else requested.divide(fx, 8, RoundingMode.DOWN)
-        }
-        val gross = amount ?: (requested * price).setScale(8, RoundingMode.UP)
-        val reserve = if (terms.side == Side.SELL) requested else gross + when {
-            terms.market == QuoteCurrency.KRW && terms.asset != "USDT" ->
-                (gross * WON_TRADING_RATE).setScale(8, RoundingMode.HALF_UP)
-            else -> ZERO
-        }
-        require(reserve.signum() > 0 && (amount == null || amount.signum() > 0)) { "주문 금액이 너무 작습니다." }
-        return LimitTerms(price, amount, reserve, fx)
+        val amount = terms.amount?.toBigDecimal()
+        val reserve = if (terms.side == Side.SELL) requested
+            else amount ?: (requested * price).setScale(8, RoundingMode.UP)
+        require(reserve.signum() > 0) { "주문 금액이 너무 작습니다." }
+        return LimitTerms(price, amount, reserve)
     }
 
     internal fun plan(terms: OrderTerms, limit: BigDecimal?, used: Map<BigDecimal, UsedDepth>,
                       previous: Receipt? = null): FillPlan {
         val requested = terms.requested()
         val pair = previous?.pair() ?: pair(terms)
-        val fx = market.fxBook() ?: throw QuoteUnavailable("테더 원화 호가를 기다리고 있습니다.")
         val book = depth(pair) ?: throw QuoteUnavailable("종목 호가를 기다리고 있습니다.")
         val now = clock.millis()
-        if (!fx.freshAt(now) || now - book.time !in 0..QUOTE_LIFETIME_MS) throw QuoteUnavailable("호가가 만료되었습니다.")
-        val fxBid = fx.bids.firstOrNull()?.price?.takeIf { it.signum() > 0 }
-            ?: throw QuoteUnavailable("테더 매수 호가가 없습니다.")
+        if (now - book.time !in 0..QUOTE_LIFETIME_MS) throw QuoteUnavailable("호가가 만료되었습니다.")
         val buy = terms.side == Side.BUY
         val byAmount = terms.amount != null
-        val budget = if (terms.amountCurrency == terms.market) requested
-            else requested.divide(fxBid, 8, RoundingMode.DOWN)
         val cumulative = FillTotals(previous)
-        var left = budget
+        var left = requested
         val legs = mutableListOf<FillLeg>()
         val levels = if (buy) book.asks else book.bids
         var exhausted = false
@@ -150,7 +122,7 @@ class TradingQuotes(private val market: LiveMarket, private val catalog: MarketC
             val cursor = depth.cursor(used[price])
             val quantity = minOf(wanted, depth.supplied - cursor).setScale(8, RoundingMode.DOWN)
             if (quantity.signum() <= 0) continue
-            val quote = cumulative.execution(terms, price, quantity, fxBid, minOf(fx.time, book.time))
+            val quote = cumulative.execution(terms, price, quantity, book.time)
             legs += FillLeg(price, quote, depth.consume(cursor, quantity))
             left -= if (byAmount) quote.gross else quantity
             if (quantity.compareTo(wanted) == 0) { exhausted = true; break }
@@ -168,29 +140,23 @@ private class FillTotals(previous: Receipt?) {
     private var feeTotal = previous?.quote?.fee?.toBigDecimal() ?: ZERO
 
     fun execution(terms: OrderTerms, price: BigDecimal, quantity: BigDecimal,
-                          fxBid: BigDecimal, time: Long): ExecutionQuote {
+                          time: Long): ExecutionQuote {
         val buy = terms.side == Side.BUY
-        val won = terms.market == QuoteCurrency.KRW
         // Round the order totals once so splitting a fill never creates an extra fee or exceeds its reservation.
         exact += price * quantity
         quantityTotal += quantity
         val roundedGross = exact.setScale(8, if (buy) RoundingMode.UP else RoundingMode.DOWN)
         val gross = roundedGross - grossTotal
         grossTotal = roundedGross
-        val rate = when {
-            won && terms.asset == "USDT" -> ZERO
-            won -> WON_TRADING_RATE
-            else -> TAKER_RATE
-        }
-        val baseFee = buy && !won
-        val roundedFee = ((if (baseFee) quantityTotal else grossTotal) * rate).setScale(8, RoundingMode.HALF_UP)
+        val rate = TAKER_RATE
+        val roundedFee = ((if (buy) quantityTotal else grossTotal) * rate).setScale(8, RoundingMode.HALF_UP)
         val fee = roundedFee - feeTotal
         feeTotal = roundedFee
-        val received = (if (buy) quantity else gross) - (if (buy && won) ZERO else fee)
-        val spent = if (buy) gross + (if (won) fee else ZERO) else quantity
+        val received = (if (buy) quantity else gross) - fee
+        val spent = if (buy) gross else quantity
         if (gross.signum() <= 0 || received.signum() <= 0) throw QuoteUnavailable("체결 정밀도보다 작은 주문입니다.")
-        return ExecutionQuote(gross, fee, rate, quantity, if (baseFee) terms.asset else terms.market.name,
-            received, spent, fxBid, time)
+        return ExecutionQuote(gross, fee, rate, quantity, if (buy) terms.asset else terms.market.name,
+            received, spent, time)
     }
 }
 
@@ -200,6 +166,8 @@ internal data class FillPlan(
     val legs: List<FillLeg>, val remaining: BigDecimal, val complete: Boolean,
     val receivedAt: Long, val visiblePrices: Set<BigDecimal>,
 ) {
+    fun feeUsdt(): BigDecimal = legs.sumOf { it.quote.feeUsdt() }
+
     fun aggregate(): ExecutionQuote = legs.first().quote.copy(
         gross = legs.sumOf { it.quote.gross }, fee = legs.sumOf { it.quote.fee },
         quantity = legs.sumOf { it.quote.quantity }, received = legs.sumOf { it.quote.received },

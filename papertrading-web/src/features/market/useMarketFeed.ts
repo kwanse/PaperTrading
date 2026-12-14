@@ -77,13 +77,10 @@ export function useMarketFeed(selection: MarketSelection) {
     setExhaustedBefore(null);
     let sequence = 0;
     let initialHistory: AbortController | undefined;
-    let refreshTimer: number;
-    const wonMarket = symbol.startsWith('KRW-');
     const subscription = { symbol, currency, interval };
 
     async function includeHistory(snapshot: MarketFrame) {
       initialHistory?.abort();
-      window.clearTimeout(refreshTimer);
       setExhaustedBefore(null);
       setHistoryError('');
       if (snapshot.candles.length >= candlePageSize) return;
@@ -92,15 +89,10 @@ export function useMarketFeed(selection: MarketSelection) {
       try {
         const page = await readCandlePage(subscription, controller.signal);
         if (controller.signal.aborted) return;
-        setFrame((live) => live && { ...live, candles: wonMarket
-          ? mergeCandles(live.candles, page.candles) : mergeCandles(page.candles, live.candles) });
+        setFrame((live) => live && { ...live, candles: mergeCandles(page.candles, live.candles) });
         if (page.before === null) setExhaustedBefore(page.candles[0]?.time ?? snapshot.candles[0]?.time ?? null);
       } catch (error) {
         if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : '과거 캔들 조회 오류');
-      } finally {
-        if (wonMarket && !controller.signal.aborted) {
-          refreshTimer = window.setTimeout(() => includeHistory(snapshot), 5000);
-        }
       }
     }
 
@@ -122,7 +114,7 @@ export function useMarketFeed(selection: MarketSelection) {
       setConnection(state);
       if (state !== 'connected') setFrame((previous) => previous ? { ...previous, book: null } : null);
     });
-    return () => { initialHistory?.abort(); window.clearTimeout(refreshTimer); unsubscribe(); };
+    return () => { initialHistory?.abort(); unsubscribe(); };
   }, [symbol, currency, interval]);
 
   useEffect(() => () => { generation.current += 1; request.current?.abort(); }, []);
@@ -159,8 +151,7 @@ async function readCandlePage({ symbol, currency, interval }: MarketSelection,
   signal: AbortSignal, before?: number): Promise<CandlePage> {
   const params = new URLSearchParams({ currency, interval, limit: String(candlePageSize) });
   if (before !== undefined) params.set('before', String(before));
-  const resource = symbol.startsWith('KRW-') ? 'won-markets' : 'markets';
-  const response = await fetch(`/api/${resource}/${encodeURIComponent(symbol)}/candles?${params}`, { signal });
+  const response = await fetch(`/api/markets/${encodeURIComponent(symbol)}/candles?${params}`, { signal });
   if (!response.ok) throw new Error('과거 캔들을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
   return response.json();
 }

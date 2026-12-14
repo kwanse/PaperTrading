@@ -48,11 +48,11 @@ class OrderLedger(private val jdbc: JdbcClient, private val mapper: ObjectMapper
         val quote = plan.legs.first().quote
         jdbc.sql("""
             INSERT INTO paper_fills(member_id, request_id, order_version, level_index, executed_at, price,
-                quantity, fee, fee_asset, usdt_krw)
-            SELECT ?, ?, ?, position, ?, price, quantity, fee, ?, ?
+                quantity, fee, fee_asset)
+            SELECT ?, ?, ?, position, ?, price, quantity, fee, ?
             FROM jsonb_to_recordset(CAST(? AS jsonb)) AS f(position int, price numeric, quantity numeric, fee numeric)
         """.trimIndent()).params(member, receipt.requestId, receipt.version, receipt.settledAt.atOffset(ZoneOffset.UTC),
-            quote.feeAsset, quote.fxBid, rows).update()
+            quote.feeAsset, rows).update()
         // A price outside the visible book starts a new supply generation when it reappears.
         jdbc.sql("""
             DELETE FROM paper_used_depth WHERE member_id = :member AND pair = :pair AND side = :side

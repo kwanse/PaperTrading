@@ -1,7 +1,7 @@
 # papertrading-server
 
 Kotlin 2.1 / Spring Boot 3.5 / JDK 21 기반 시세 서버입니다.
-공개 시장 데이터만 사용하며 바이낸스·업비트 API 키는 필요하지 않습니다.
+공개 시장 데이터만 사용하며 거래소 API 키는 필요하지 않습니다.
 
 ## 실행
 
@@ -45,11 +45,11 @@ cd papertrading-server
   업로드한 블록을 GET해 체크섬을 검증한 뒤 RocksDB에 조회용 인덱스를 기록합니다.
   날짜 전체의 업로드가 완료되면 공개합니다. 업로드가 실패하면 원본을 보존하고 1분마다 재시도합니다.
 - 차트는 UTC 당일의 디스크 데이터와 진행 중인 봉을 먼저 표시합니다. 이전 날짜는 인덱스에 등록된
-  PackStorage 블록을 읽어 요청 간격으로 집계합니다. 원화는 당시 확인된 환율이 있는 초만 포함합니다.
+  PackStorage 블록을 읽어 요청 간격으로 집계합니다.
   저장소에 연결할 수 없거나 해당 블록·초봉이 없으면 그 시간은 빈 구간으로 남습니다.
   이전 모의 저장소에만 이관했던 날짜는 복구할 블록이 없어 빈 구간으로 표시됩니다.
 - 날짜 전환 뒤 남은 집계가 끝나면 해당 날짜의 장중 키 범위를 삭제하고 RocksDB 압축 정리(compaction)로 공간을 회수합니다. 현재 주의 일봉·주봉은 주봉 계산이 끝날 때까지 유지합니다.
-- 일별 모드의 REST 복구는 당일 캔들과 환율을 대상으로 합니다. 5년치 ZIP 백필은 기존 모드에서 실행됩니다.
+- 일별 모드의 REST 복구는 당일 USDT 캔들을 대상으로 합니다. 5년치 ZIP 백필은 기존 모드에서 실행됩니다.
   `MARKET_DAILY_ARCHIVE=false`는 별도로 전체 과거 데이터를 인스턴스의 RocksDB에 보관하는 모드입니다.
 
 ## 이전 PostgreSQL 시세 볼륨에서 전환
@@ -95,32 +95,22 @@ cd papertrading-server
    SHA-256 `.CHECKSUM`을 확인한 파일만 읽고, 마이크로초 타임스탬프를 밀리초로 정규화합니다.
 5. 전체 파일을 큐에 기록한 뒤 완료 마커를 기록합니다. 5,000개 단위로 진행 시각을 함께 저장하며, 다시 시작하면 검증한 파일에서 처리한 행을 건너뜁니다.
    월별 파일이 없으면 일별 파일을 시도합니다. 404를 복구 완료로 처리하지 않습니다.
-6. 업비트 초봉을 과거 방향으로 조회해 당일 환율을 채웁니다. 전체 이력 모드의 복구 범위는 30일과 그 직전 가격입니다.
-   최근 구간은 별도 커서로 계속 확인합니다. 429/418은 `Retry-After` 대기 후 재시도합니다.
 
 큐 처리 시퀀스와 원천 시세 복구 커서는 서로 다릅니다.
 재시작과 재배포 시 캔들 디렉터리와 저널 디렉터리를 모두 보존해야 합니다. 볼륨 자체 소실은 프로세스 중단과 다른 장애입니다.
 
 ## 통화·시간 규칙
 
-- 원본은 Binance Spot USDT입니다. 실제 USD 환율로 간주하지 않습니다.
-- `KRW = USDT 가격 × 업비트 KRW-USDT 가격`입니다.
-- 원화 초봉은 그 초 시작 전의 마지막 테더 초봉 종가로 OHLC 각각을 환산합니다.
-  그 사이가 REST로 확인된 범위에 포함되어야 합니다. 환율 공백을 현재 가격이나 1로 채우지 않습니다.
-- 테더 거래가 없던 초에는 확인된 범위 안에서만 이전 값을 사용합니다.
-  환율 정정이 오면 다음 환율까지 영향을 받는 원화 초봉과 상위 봉을 재계산합니다.
-- 실시간 원화 미확정 환산은 `complete=false`이며, 디스크에 반영된 확정값이 도착하면 대체합니다.
-- 현재가·24h 고저가/거래대금·현재 호가/최근 체결 표시는 현재 테더 가격으로 환산합니다.
-  24h 등락률은 USDT 기준입니다. 역사적 원화 캔들 OHLC와 의미가 달라 화면에 명시합니다.
+- 시세·호가·캔들과 모의 계좌의 금액 단위는 USDT입니다.
 - 봉 경계는 UTC입니다. 일봉은 00:00, 주봉은 월요일 00:00입니다. 브라우저 시간 표시는 KST입니다.
-- USDT 조회는 최근 5개 달력 연도, KRW는 최근 30일로 제한합니다.
+- 시세 조회 기간은 최근 5개 달력 연도입니다.
   봉 시작 시각이 제한 이전인 경계 봉은 제외합니다. 로컬에서 조회하는 날짜의 미복구 구간은 비워 둡니다.
 
 ## 조회 API
 
 ```http
 GET /api/markets?currency=USDT
-GET /api/markets/BTCUSDT/candles?currency=KRW&interval=15m&before=1795392000000&limit=300
+GET /api/markets/BTCUSDT/candles?currency=USDT&interval=15m&before=1795392000000&limit=300
 ```
 
 `interval`은 `1s`, `15m`, `1H`, `4H`, `1D`, `1W`이며 `before`는 배타적 밀리초 시각입니다.
@@ -130,7 +120,7 @@ GET /api/markets/BTCUSDT/candles?currency=KRW&interval=15m&before=1795392000000&
 WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를 보냅니다.
 
 ```json
-{"symbol":"BTCUSDT","currency":"KRW","interval":"1H"}
+{"symbol":"BTCUSDT","currency":"USDT","interval":"1H"}
 ```
 
 종목을 생략하면 전체 수집 종목의 티커 목록을 받습니다.
@@ -139,7 +129,7 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 {"currency":"USDT"}
 ```
 
-- `snapshot`: 일별 모드의 당일 차트(주봉은 현재 주), 최대 300개 캔들, 현재가, 호가, 최근 체결, 테더 가격, 연결·저장 상태.
+- `snapshot`: 일별 모드의 당일 차트(주봉은 현재 주), 최대 300개 캔들, 현재가, 호가, 최근 체결, 연결·저장 상태.
 - `update`: 변경된 캔들과 최신 호가·체결·현재가. 캔들은 시각을 키로 **대체**합니다.
 - `overview`는 목록 구독과 각 시세 갱신 때마다 수집 대상 전체 종목과 수신된 최신 티커를 함께 보냅니다.
 - `trade`는 같은 초 안의 후속 체결과 해당 간격의 갱신된 봉을 담습니다.
@@ -169,30 +159,20 @@ WebSocket 주소는 `/ws/market`입니다. 연결 후 아래 구독 메시지를
 트랜잭션 롤백, 늦은 정정, 출처 우선순위, 환율 공백·정정을 다룹니다.
 일별 이관 테스트는 압축 왕복, 불완전한 업로드 재시도, 정정, 날짜 경계의 REST·스냅샷 조회와 로컬 정리를 검증합니다.
 
-원천 규격: [Binance WebSocket](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams),
-[Binance public data](https://github.com/binance/binance-public-data),
-[Upbit 초봉 REST](https://docs.upbit.com/kr/reference/list-candles-seconds),
-[Upbit 캔들 WebSocket](https://docs.upbit.com/kr/reference/websocket-candle).
+원천 규격은 [Binance WebSocket](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams)과
+[Binance public data](https://github.com/binance/binance-public-data)를 따릅니다.
 
 ## 모의 계좌·주문
 
+Flyway V14는 기존 원화 계좌의 잔액·주문·체결·예약·순위를 초기화합니다.
+기존 회원과 신규 회원 모두 10,000 USDT로 시작합니다. 전환 배포 시 기존 주문 처리 프로세스를 먼저 종료합니다.
+
 로그인 세션으로 `GET /api/trading/portfolio`와 `GET /api/trading/orders`를 조회합니다.
-`POST /api/trading/preview`에는 `asset`, `market`(KRW/USDT), `side`(BUY/SELL)와 십진 문자열 하나를 보냅니다.
-시장가 매수는 결제 통화 금액 `amount`, 매도는 코인 수량 `quantity`를 사용합니다. 기존 수량 매수도 지원합니다. USDT 결제 주문에 `amountCurrency=KRW`를 지정하면
-체결 당시 테더 원화 매수 호가를 기준으로 입력 원화 예산을 환산하여 테더 잔액에서 결제합니다.
-`amountCurrency` 생략 시 기존처럼 해당 거래쌍의 결제 통화로 해석합니다.
-`POST /api/trading/orders`에는 같은 필드에 UUID인 `requestId`를 추가합니다. 같은 요청의 재전송은
-같은 주문 ID로 처리합니다. 접수 성공은 HTTP 202와 주문 ID, 거절은 HTTP 오류와 사유를 반환합니다.
+`POST /api/trading/preview`에 `asset`, `side`(BUY/SELL), 매수 예산 `amount` 또는 코인 수량 `quantity`를 보냅니다.
+주문 시 `POST /api/trading/orders`에 UUID인 `requestId`를 추가합니다. 접수 응답은 HTTP 202와 주문 ID입니다.
+수령 자산에서 0.10% 수수료를 차감합니다. 10초 이내 호가의 잔량을 사용하고 시장가의 미체결 잔량은 취소합니다.
 
-`GET /api/won-markets`는 업비트 KRW 거래쌍과 시세를, `/api/won-markets/{pair}/candles`는 원화 캔들을 제공합니다.
-업비트 원화 주문은 실제 원화 호가로 체결합니다. 모의 수수료는 테더 0%, 다른 원화 종목 0.05%입니다.
-원화 매수 수수료는 주문 금액에 추가하고 매도 수수료는 원화 수령액에서 차감합니다.
-양쪽 마켓에서 거래되는 보유 자산의 평가는 바이낸스, 원화 단독 종목은 업비트 호가를 사용합니다.
-USDT 마켓은 바이낸스 현물 호가로 체결하고 수령 자산에서 수수료 0.10%를 차감합니다.
-10초 이내에 관측한 호가에서 가능한 수량을 체결합니다. 시장가는 남은 수량을 취소합니다.
-
-지정가 주문은 `limitPriceKrw`를 함께 전송합니다. 바이낸스 거래쌍의 지정가와 원화 예산은
-접수 당시의 테더 원화 매수 호가로 결제 통화에 고정합니다. 서버는 주문 등록과 호가 갱신 때
+지정가는 `limitPriceUsdt`로 지정합니다. 서버는 주문 등록과 호가 갱신 때
 해당 거래쌍의 가격·접수순 대기열을 확인합니다. 회원별로 같은 호가의 잔량을 한 번만 사용하고,
 부분 체결 후 잔여분의 우선순위와 자산 예약을 유지합니다. 재시작 시 DB에서 대기열을 복원합니다.
 `DELETE /api/trading/orders/{id}`로 남은 수량을 취소할 수 있습니다.
@@ -203,8 +183,19 @@ USDT 마켓은 바이낸스 현물 호가로 체결하고 수령 자산에서 �
 재연결 시 `Last-Event-ID` 이후 최대 256건을 재전송하고, 커서가 없거나 범위를 넘으면 스냅샷을 보냅니다.
 Micrometer 타이머 `paper.trading.book.to.commit`은 사용된 호가 수신부터 체결 커밋까지의 시간을 기록합니다.
 
-`GET /api/trading/rankings`의 `scope`는 전체(별표) 또는 종목, `period`는 LIFETIME/MONTH,
-`basis`는 REALIZED/TOTAL입니다. 보유분 포함 순위는 5초마다 동일 시점의 호가로 평가합니다.
-한국시간 월초 포지션은 체결 당시의 잔액 기록에서 복원합니다. 월 경계 직전의 유효한 매수 호가를
-저장해 같은 기준으로 평가합니다. 평가가 불가능한 범위는 마지막 유효한 순위와 시각을 제공합니다.
-월초 호가가 누락되어 이전 보유분을 평가할 수 없으면 해당 월의 보유분 포함 순위를 보류합니다.
+같은 SSE 연결의 `portfolio` 이벤트는 최초 연결과 재연결 때 현재 계좌를 전송합니다.
+서버는 회원별로 확정 잔액과 원가를 공유하고 커밋 알림 때 다시 읽습니다.
+시세만 바뀌면 메모리의 호가로 최대 500ms마다 재평가합니다. 평가값 전송은 주문 재생 커서를 변경하지 않습니다.
+
+## 투자자 랭킹
+
+`GET /api/trading/rankings?scope=BTC&basis=TOTAL&metric=RETURN&offset=0&limit=50`으로 조회합니다.
+`scope=*`는 전체 계좌, BTC 등은 개별 자산입니다. 종목 목록은 `GET /api/trading/ranking-assets`에서 받습니다.
+`basis`는 TOTAL/REALIZED, `metric`은 PROFIT/RETURN입니다. 3초마다 메모리의 완료본을 한 번에 교체합니다.
+갱신 중에는 이전 완료본을 제공합니다. 평가 호가가 부족한 범위에는 마지막 유효 순위와 `asOf`, `stale`을 반환합니다.
+첫 집계 전에는 `asOf=null`입니다. 순위는 누적 기준이며 동점자는 같은 순위입니다.
+
+- 종합수익금은 실현손익과 보유분의 예상 매도 수수료 차감 후 평가손익을 합산합니다.
+- 종목별 종합수익률의 분모는 누적 매수원가입니다. 전량 매도 후에도 누적 성과를 유지합니다.
+- 실현수익률의 분모는 매도로 처분한 수량의 매수원가입니다. 분모가 0인 수익률은 순위에서 제외합니다.
+- 계좌 수익률은 순자산을 펀드 단위 수로 나누어 산출합니다. 추가 지급은 서버의 `PaperGrants.credit`에서 계좌를 잠근 뒤 지급 직전 단위 가치로 단위를 발행합니다. 같은 지급 ID를 재처리해도 한 번만 입금합니다.
