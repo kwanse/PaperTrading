@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { PageHeading } from '../components/AppShell';
+import { ArrowLeft } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { pairPath } from '../features/market/ExchangeMarketList';
 import { formatReturn, usdt, usePaperQuery, type Rankings } from '../features/trading/paperApi';
 
 const pageSize = 50;
@@ -21,10 +22,15 @@ export function InvestorRankingsPage() {
     setParams(next, { replace: true });
   }
 
-  return <>
-    <PageHeading title={scope === '*' ? '투자자 랭킹' : scope + ' 투자자 랭킹'}
-      subtitle="3초마다 갱신되는 누적 투자 성과" statusLabel="USDT" />
-    <section className="panel paper-panel">
+  return <div className="investor-rankings">
+    <header className="exchange-heading">
+      <div><h1>{scope === '*' ? '투자자 랭킹' : scope + ' 투자자 랭킹'}</h1>
+        <p>USDT 기준 누적 성과 · 3초마다 갱신</p></div>
+      {assets.value?.includes(scope) && <Link className="exchange-action" to={pairPath(scope)}>
+        <ArrowLeft size={15} aria-hidden="true" />{scope} 거래 화면
+      </Link>}
+    </header>
+    <section className="panel" aria-label="투자자 순위">
       <div className="side-tabs" role="group" aria-label="손익 기준">
         {(['TOTAL', 'REALIZED'] as const).map(value =>
           <button key={value} aria-pressed={basis === value} onClick={() => setBasis(value)}>
@@ -44,7 +50,7 @@ export function InvestorRankingsPage() {
       {assets.error && <p role="alert">{assets.error}</p>}
       <RankingBoard key={[scope, basis, metric].join('/')} scope={scope} basis={basis} metric={metric} />
     </section>
-  </>;
+  </div>;
 }
 
 function RankingBoard({ scope, basis, metric }: { scope: string; basis: Basis; metric: Metric }) {
@@ -56,7 +62,7 @@ function RankingBoard({ scope, basis, metric }: { scope: string; basis: Basis; m
 
   return <>
     {result.error && <p role="alert">{result.error}</p>}
-    {board?.asOf && <p>{board.stale ? '마지막 유효 평가' : '집계 시각'} · {new Date(board.asOf)
+    {board?.asOf && <p className="ranking-as-of">{board.stale ? '마지막 유효 평가' : '집계 시각'} · {new Date(board.asOf)
       .toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} KST</p>}
     {board?.rows.length ? <table className="data-table"><thead>
       <tr><th>순위</th><th>회원</th><th>{label}</th></tr></thead>
@@ -64,7 +70,7 @@ function RankingBoard({ scope, basis, metric }: { scope: string; basis: Basis; m
         <td>{metric === 'PROFIT' ? usdt(row.profitUsdt) : formatReturn(row.returnPct)}</td></tr>)}</tbody></table>
       : <p role="status">{!board || board.stale ? '첫 유효 집계를 기다리고 있습니다.'
         : '이 조건에 해당하는 투자자가 없습니다.'}</p>}
-    {(offset > 0 || (board?.totalRows ?? 0) > pageSize) && <nav className="paper-filters" aria-label="랭킹 페이지">
+    {(offset > 0 || (board?.totalRows ?? 0) > pageSize) && <nav className="ranking-pages" aria-label="랭킹 페이지">
       <button disabled={!offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>이전</button>
       <span>{Math.floor(offset / pageSize) + 1}페이지</span>
       <button disabled={!board || offset + pageSize >= board.totalRows}

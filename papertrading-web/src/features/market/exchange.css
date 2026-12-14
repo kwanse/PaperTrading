@@ -1,11 +1,11 @@
 .live-shell .app-header { height: 62px; }
 .live-shell .main-content { max-width: 1536px; }
-.live-shell:has(.terminal.market-KRW, .exchange-home .market-KRW) { background: #edf0f4; }
-.live-shell:has(.terminal.market-KRW, .exchange-home .market-KRW) .app-header { background: #142e58; }
+.live-shell:has(.terminal.market-KRW, .exchange-home .market-KRW, .investor-rankings) { background: #edf0f4; }
+.live-shell:has(.terminal.market-KRW, .exchange-home .market-KRW, .investor-rankings) .app-header { background: #142e58; }
 .live-shell .app-footer { background: #101620; }
 .exchange-home, .terminal { font-variant-numeric: tabular-nums; }
 .terminal, .exchange-home { --surface: #19222f; --rule: #2b3544; --ink: #e6ebf3; --sub: #98a5b6; }
-.terminal.market-KRW, .exchange-home:has(.market-KRW), .pair-list.market-KRW {
+.terminal.market-KRW, .exchange-home:has(.market-KRW), .pair-list.market-KRW, .investor-rankings {
   --panel: #fff; --surface: #f5f7fa; --border: #dbe1e9; --rule: #e1e5eb;
   --ink: #202d40; --sub: #58677d; --accent: #234f98; --positive: #c33c45; --negative: #2066b7;
   color: var(--ink);
@@ -14,7 +14,7 @@
   --panel: #121923; --border: #293442; --surface: #19222f; --rule: #2b3544; --ink: #e6ebf3;
   --sub: #98a5b6; --accent: #68dfbd; --positive: #53cdaa; --negative: #f17d8b; color: var(--ink);
 }
-.terminal .panel, .exchange-home .panel { border-radius: 4px; }
+.terminal .panel, .exchange-home .panel, .investor-rankings .panel { border-radius: 4px; }
 .exchange-heading, .terminal-path, .terminal-path nav, .exchange-panel-head, .order-line,
 .pair-title, .pair-name, .pair-search, .pair-shortcuts, .terminal-quick { display: flex; align-items: center; }
 .exchange-heading, .terminal-path, .exchange-panel-head, .order-line { justify-content: space-between; }
@@ -145,3 +145,27 @@
 .trading-balances { padding: 14px 15px; display: grid; gap: 8px; }
 .inline-funding summary { cursor: pointer; color: var(--accent); padding: 7px 0; font-size: 13px; }
 .inline-funding[open] summary { margin-bottom: 8px; }
+
+.investor-rankings { --action: var(--accent); }
+.investor-rankings .exchange-heading { flex-wrap: wrap; gap: 8px 16px; }
+.investor-rankings .exchange-heading p, .ranking-as-of, .ranking-pages { font-size: 12px; color: var(--sub); }
+.investor-rankings .exchange-heading p { margin-top: 4px; }
+.investor-rankings .paper-filters { padding: 16px; gap: 12px; }
+.investor-rankings .paper-filters label { color: var(--sub); font-size: 12px; }
+.investor-rankings .paper-filters select, .ranking-pages button {
+  background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 4px;
+  min-height: 36px; padding: 6px 10px; font: inherit;
+}
+.investor-rankings .paper-filters select { min-width: 100px; }
+.ranking-as-of { padding: 0 16px 10px; }
+.investor-rankings .data-table th { background: var(--surface); color: var(--sub); font-size: 12px; }
+.investor-rankings .data-table :is(th, td) { padding: 10px 16px; border-top: 1px solid var(--rule); }
+.investor-rankings .data-table td { white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
+.investor-rankings .data-table :is(th, td):not(:last-child) { text-align: left; }
+.investor-rankings .data-table :first-child:is(th, td) { width: 4.5em; }
+.investor-rankings .data-table tbody tr:hover { background: var(--surface); }
+.investor-rankings :is([role=status], [role=alert]) { padding: 16px; font-size: 13px; }
+.ranking-pages {
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  padding: 12px; border-top: 1px solid var(--rule);
+}
