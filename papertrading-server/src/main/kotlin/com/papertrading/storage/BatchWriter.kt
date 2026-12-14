@@ -54,9 +54,6 @@ class BatchWriter(
         val key = CandleKey(record.symbol, QuoteCurrency.USDT, Interval.FIFTEEN_MINUTES)
         tx.put("members/${stamp(start)}/${key.symbol}", byteArrayOf())
         enqueue(tx, DirtyBucket(key, start))
-        if (bar.time >= historyCutoff(QuoteCurrency.KRW, clock.instant())) {
-            enqueue(tx, DirtyBucket(key.copy(currency = QuoteCurrency.KRW, interval = Interval.SECOND), start))
-        }
         return CandleObjectKey(key.symbol, Interval.DAY.start(bar.time))
     }
 

@@ -36,22 +36,6 @@ class RecoveryJobs(
         recoverPage(symbol, key, start, pageEnd)
     }
 
-    @Scheduled(fixedDelay = 1500, initialDelay = 1000) fun recentRates() = guarded {
-        val end = clock.millis() / 1000 * 1000 - 3000
-        val key = "fx:recent"
-        val start = maxOf(store.cursor(key) ?: (end - 180_000),
-            if (properties.dailyArchive) Interval.DAY.start(clock.millis()) - 1000
-            else historyCutoff(QuoteCurrency.KRW, clock.instant()) / 1000 * 1000 - 1000)
-        if (start >= end) return@guarded
-        val pageEnd = minOf(end, start + 180_000)
-        val rows = rest.rates(pageEnd)
-        if (rows.isEmpty()) return@guarded
-        val seed = rows.lastOrNull { it.time < start }
-        val selected = rows.filter { it.time >= start } + listOfNotNull(seed)
-        val coverageStart = seed?.time ?: rows.first().time
-        append(selected, Coverage(key, coverageStart, pageEnd, pageEnd))
-    }
-
     @Scheduled(fixedDelay = 1000, initialDelay = 4000) fun todayCandles() = guarded {
         val symbol = catalog.nextSymbol("day") ?: return@guarded
         val today = LocalDate.now(clock)
@@ -72,20 +56,6 @@ class RecoveryJobs(
         val records = bars.map { JournalRecord(RecordKind.CANDLE, symbol, it, Source.REST, clock.millis()) }
         val cursor = bars.lastOrNull()?.time?.plus(1000) ?: (missing.last + 1)
         append(records, Coverage(key, start, cursor, cursor))
-    }
-
-    @Scheduled(fixedDelay = 1000, initialDelay = 5000) fun historicalRates() = guarded {
-        val today = Interval.DAY.start(clock.millis())
-        val key = if (properties.dailyArchive) "fx:day:$today" else "fx:history"
-        val before = store.cursor(key) ?: (clock.millis() / 1000 * 1000 - 3000)
-        val cutoff = if (properties.dailyArchive) today - 1000
-            else historyCutoff(QuoteCurrency.KRW, clock.instant()) - 1000
-        if (before < cutoff) return@guarded
-        val rows = rest.rates(before)
-        check(rows.isNotEmpty()) { "업비트 과거 테더 가격을 아직 가져오지 못했습니다" }
-        val first = rows.first().time
-        check(first < before) { "업비트 복구 커서가 전진하지 않습니다" }
-        append(rows, Coverage(key, first, before, first))
     }
 
     private fun append(records: List<JournalRecord>, coverage: Coverage) {

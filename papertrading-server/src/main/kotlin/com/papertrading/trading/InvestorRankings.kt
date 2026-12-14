@@ -1,118 +1,135 @@
 package com.papertrading.trading
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
+import com.papertrading.exchange.MarketCatalog
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Isolation
-import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneOffset
 import java.util.UUID
 
-private const val ALL = "*"
 enum class RankingBasis { REALIZED, TOTAL }
-enum class RankingPeriod { LIFETIME, MONTH }
-data class RankingScore(val member: UUID, val profit: String)
-data class RankingRow(val rank: Int, val nickname: String, val profitKrw: String)
+enum class RankingMetric { PROFIT, RETURN }
+data class RankingRow(val rank: Int, val nickname: String, val profitUsdt: String, val returnPct: String?)
 data class RankingView(val asOf: Instant?, val stale: Boolean, val rows: List<RankingRow>)
 
-private data class Holding(val member: UUID, val balance: Balance)
-private data class Scores(val at: Instant, val scores: List<RankingScore>)
-private typealias Positions = Map<UUID, List<Balance>>
-
-private fun List<Holding>.scopes(): Map<String, Positions> {
-    val groups = groupBy { it.balance.asset } + (ALL to this)
-    return groups.mapValues { (_, holdings) -> holdings.groupBy({ it.member }, { it.balance }) }
+private data class Investor(val id: UUID, val nickname: String)
+private data class Holding(val investor: Investor, val balance: Balance)
+private data class RankingRate(val profit: BigDecimal, val capital: BigDecimal) : Comparable<RankingRate> {
+    override fun compareTo(other: RankingRate) = (profit * other.capital).compareTo(other.profit * capital)
+    fun display() = percent(profit, capital)?.decimalText()
 }
 
-private fun ValuationBooks.scores(positions: Positions): Map<UUID, BigDecimal>? {
-    val scores = mutableMapOf<UUID, BigDecimal>()
-    for ((member, holdings) in positions) scores[member] = profit(holdings) ?: return null
-    return scores
+private fun rate(profit: BigDecimal?, capital: BigDecimal): RankingRate? =
+    profit?.takeIf { capital.signum() > 0 }?.let { RankingRate(it, capital) }
+
+private data class Score(val investor: Investor, val profit: BigDecimal, val rate: RankingRate?)
+private data class Board(val at: Instant, val scores: List<Score>, val rows: Map<RankingMetric, List<RankingRow>>)
+private data class BoardKey(val asset: String, val basis: RankingBasis)
+private data class Snapshot(val at: Instant?, val boards: Map<BoardKey, Board>)
+
+private fun sortedRows(scores: List<Score>, metric: RankingMetric): List<RankingRow> {
+    val byScore = when (metric) {
+        RankingMetric.PROFIT -> compareByDescending<Score> { it.profit }
+        RankingMetric.RETURN -> compareByDescending<Score> { it.rate }
+    }
+    val eligible = if (metric == RankingMetric.RETURN) scores.filter { it.rate != null } else scores
+    val sorted = eligible.sortedWith(byScore.thenBy { it.investor.id })
+    var rank = 0
+    return sorted.mapIndexed { index, score ->
+        if (index == 0 || byScore.compare(score, sorted[index - 1]) != 0) rank = index + 1
+        RankingRow(rank, score.investor.nickname, score.profit.decimalText(), score.rate?.display())
+    }
+}
+
+private class Scores {
+    val realized = mutableListOf<Score>()
+    val total = mutableListOf<Score>()
+    var complete = true
+
+    fun add(investor: Investor, profit: BigDecimal?, totalRate: RankingRate?, realizedProfit: BigDecimal, sold: BigDecimal) {
+        if (profit == null) complete = false else total.add(Score(investor, profit, totalRate))
+        if (sold.signum() > 0) realized.add(Score(investor, realizedProfit, rate(realizedProfit, sold)))
+    }
 }
 
 @Service
 class InvestorRankings(
     private val jdbc: JdbcClient, private val feed: ValuationFeed, private val clock: Clock,
-    private val mapper: ObjectMapper,
+    private val catalog: MarketCatalog,
 ) {
-    @Scheduled(fixedDelay = 5000)
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Volatile private var published = Snapshot(null, emptyMap())
+
+    @Scheduled(fixedRate = 3000)
+    @Synchronized
     fun refresh() {
-        val now = clock.instant()
-        val month = monthStart(now)
+        // One statement gives balances, funding and names the same PostgreSQL snapshot.
         val holdings = jdbc.sql("""
-            SELECT member_id, asset, quantity, cost_krw, realized_krw FROM paper_balances WHERE asset <> 'KRW'
-        """.trimIndent()).query { row, _ -> Holding(row.getObject(1, UUID::class.java), readBalance(row)) }.list()
-        val boundary = month.atStartOfDay(SEOUL).toOffsetDateTime()
-        val previous = jdbc.sql("""
-            SELECT DISTINCT ON (member_id, asset) member_id, asset, quantity, cost_krw, realized_krw
-            FROM paper_entries WHERE asset <> 'KRW' AND settled_at < ?
-            ORDER BY member_id, asset, settled_at DESC, id DESC
-        """.trimIndent()).param(boundary).query { row, _ ->
-            Holding(row.getObject(1, UUID::class.java), readBalance(row))
-        }.list().scopes()
-        val books = feed.capture(holdings.map { it.balance.asset }.toSet(), now)
-        val opening = feed.opening(month)
-        for ((scope, members) in holdings.scopes()) {
-            val current = books.scores(members) ?: continue
-            save(scope, "lifetime", now, current)
-            val baseline = opening.scores(previous[scope].orEmpty()) ?: continue
-            save(scope, month.toString(), now, current.mapValues { (member, score) -> score - (baseline[member] ?: ZERO) })
-        }
-    }
-
-    private fun save(scope: String, period: String, at: Instant, scores: Map<UUID, BigDecimal>) {
-        val values = scores.map { (member, profit) -> RankingScore(member, profit.decimalText()) }
-        jdbc.sql("""
-            INSERT INTO paper_rankings VALUES (?, ?, ?, CAST(? AS jsonb))
-            ON CONFLICT (scope, period) DO UPDATE SET valued_at = excluded.valued_at, scores = excluded.scores
-            WHERE paper_rankings.valued_at < excluded.valued_at
-        """.trimIndent()).params(scope, period, at.atOffset(ZoneOffset.UTC), mapper.writeValueAsString(values)).update()
-    }
-
-    fun assets(): List<String> =
-        jdbc.sql("SELECT DISTINCT asset FROM paper_balances WHERE asset <> 'KRW' ORDER BY asset")
-            .query(String::class.java).list()
-
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun view(scope: String, period: RankingPeriod, basis: RankingBasis): RankingView {
+            SELECT b.*, m.nickname FROM paper_balances b JOIN members m USING (member_id)
+            ORDER BY b.member_id, b.asset
+        """.trimIndent()).query { row, _ ->
+            Holding(Investor(row.getObject("member_id", UUID::class.java), row.getString("nickname")), readBalance(row))
+        }.list()
+        val assets = holdings.map { it.balance }.filter { it.asset != "USDT" && it.quantity.signum() > 0 }
+            .mapTo(mutableSetOf()) { it.asset }
+        feed.subscribe(assets)
         val now = clock.instant()
-        val month = monthStart(now)
-        val from = if (period == RankingPeriod.MONTH) month.atStartOfDay(SEOUL).toOffsetDateTime()
-            else Instant.EPOCH.atOffset(ZoneOffset.UTC)
-        val scores = if (basis == RankingBasis.REALIZED) Scores(now, realized(scope, from)) else
-            saved(scope, if (period == RankingPeriod.MONTH) month.toString() else "lifetime")
-                ?: return RankingView(null, true, emptyList())
-        val names = jdbc.sql("SELECT member_id, nickname FROM members")
-            .query { row, _ -> row.getObject(1, UUID::class.java) to row.getString(2) }.list().toMap()
-        val ranked = scores.scores.filter { it.member in names }
-            .sortedWith(compareByDescending<RankingScore> { it.profit.toBigDecimal() }.thenBy { it.member })
-        var rank = 0
-        val rows = ranked.mapIndexed { index, entry ->
-            if (index == 0 || ranked[index - 1].profit != entry.profit) rank = index + 1
-            RankingRow(rank, names.getValue(entry.member), entry.profit)
-        }
-        return RankingView(scores.at, now.toEpochMilli() - scores.at.toEpochMilli() > QUOTE_LIFETIME_MS, rows)
+        publish(holdings, feed.capture(assets, now), now)
     }
 
-    private fun realized(scope: String, from: OffsetDateTime): List<RankingScore> =
-        jdbc.sql("""
-            SELECT e.member_id, sum(e.realized_change) AS profit FROM paper_entries e
-            JOIN paper_orders o USING (member_id, request_id)
-            WHERE e.disposal AND e.settled_at >= ? AND (? = '*' OR e.asset = ?)
-            GROUP BY e.member_id HAVING bool_or(o.side = 'SELL' OR ? = 'USDT')
-        """.trimIndent()).params(from, scope, scope, scope)
-            .query { row, _ -> RankingScore(row.getObject(1, UUID::class.java), row.getBigDecimal(2).decimalText()) }.list()
+    private fun scores(holdings: List<Holding>, books: ValuationBooks): Map<String, Scores> {
+        val scopes = mutableMapOf("*" to Scores())
+        for ((investor, entries) in holdings.groupBy { it.investor }) {
+            val cash = entries.single { it.balance.asset == "USDT" }.balance
+            var profit: BigDecimal? = ZERO
+            var realized = ZERO
+            var sold = ZERO
+            for ((_, coin) in entries) {
+                if (coin.asset == "USDT") continue
+                val gain = books.value(coin)?.let { it - coin.costUsdt + coin.realizedUsdt }
+                profit = gain?.let { profit?.plus(it) }
+                realized += coin.realizedUsdt
+                sold += coin.soldCostUsdt
+                scopes.getOrPut(coin.asset, ::Scores).add(investor, gain, rate(gain, coin.costUsdt + coin.soldCostUsdt),
+                    coin.realizedUsdt, coin.soldCostUsdt)
+            }
+            val equity = profit?.plus(cash.costUsdt)
+            scopes.getValue("*").add(investor, profit, rate(equity?.minus(cash.fundUnits), cash.fundUnits), realized, sold)
+        }
+        return scopes
+    }
 
-    private fun saved(scope: String, period: String): Scores? =
-        jdbc.sql("SELECT valued_at, scores FROM paper_rankings WHERE scope = ? AND period = ?")
-            .params(scope, period).query { row, _ ->
-                Scores(row.getTimestamp(1).toInstant(), mapper.readValue(row.getString(2)))
-            }.optional().orElse(null)
+    private fun publish(holdings: List<Holding>, books: ValuationBooks, at: Instant) {
+        val scopes = scores(holdings, books)
+        val previous = published.boards
+        val next = mutableMapOf<BoardKey, Board>()
+        for ((asset, scores) in scopes) {
+            for (basis in RankingBasis.entries) {
+                val key = BoardKey(asset, basis)
+                val old = previous[key]
+                if (basis == RankingBasis.TOTAL && !scores.complete) {
+                    if (old != null) next[key] = old
+                    continue
+                }
+                val list = if (basis == RankingBasis.TOTAL) scores.total else scores.realized
+                next[key] = if (old != null && old.scores == list) old.copy(at = at)
+                    else Board(at, list, RankingMetric.entries.associateWith { sortedRows(list, it) })
+            }
+        }
+        // Readers retain the complete previous generation until this single publication.
+        published = Snapshot(at, next)
+    }
+
+    fun assets(): List<String> = catalog.symbols.map { it.removeSuffix("USDT") }
+
+    fun view(scope: String, basis: RankingBasis, metric: RankingMetric): RankingView {
+        val snapshot = published
+        val board = snapshot.boards[BoardKey(scope, basis)]
+        val unavailable = board == null && basis == RankingBasis.TOTAL &&
+            snapshot.boards.containsKey(BoardKey(scope, RankingBasis.REALIZED))
+        val at = board?.at ?: snapshot.at.takeUnless { unavailable }
+        val stale = at == null || at != snapshot.at || clock.millis() - at.toEpochMilli() > QUOTE_LIFETIME_MS
+        return RankingView(at, stale, board?.rows?.get(metric).orEmpty())
+    }
 }

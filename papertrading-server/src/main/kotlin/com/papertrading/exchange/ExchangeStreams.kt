@@ -17,8 +17,6 @@ import java.net.http.HttpClient
 import java.net.http.WebSocket
 import java.nio.ByteBuffer
 import java.time.Clock
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
@@ -42,7 +40,6 @@ class ExchangeStreams(
     )
     private val recoveryExecutor = Executors.newSingleThreadExecutor()
     private val connections = ConcurrentHashMap<StreamGroup, Connection>()
-    private val upbit = Connection()
     private var nextBinanceConnect = 0L
     private var nextTickerSeed = 0L
     private var seededSymbols = emptyList<String>()
@@ -50,8 +47,6 @@ class ExchangeStreams(
 
     @Scheduled(fixedDelay = 1000) fun connect() {
         if (!properties.enabled || stopped) return
-        upbit.ensure("wss://api.upbit.com/websocket/v1", ::upbitMessage)
-        upbit.updateWonSubscriptions()
         val groups = streamGroups(catalog.symbols, market.detailSymbols().filter(catalog::contains))
         connections.keys.filter { it !in groups }.forEach { connections.remove(it)?.retire() }
         groups.forEach { group ->
@@ -66,7 +61,6 @@ class ExchangeStreams(
     }
 
     @Scheduled(fixedDelay = 20000) fun heartbeat() {
-        upbit.ping()
         connections.values.forEach { it.ping() }
     }
 
@@ -138,47 +132,6 @@ class ExchangeStreams(
         if (updated.isNotEmpty()) events.publishEvent(MarketChange(tickers = updated))
     }
 
-    internal fun upbitMessage(body: JsonNode) {
-        val pair = body.required("code").asText()
-        val state = market.symbol(pair)
-        market.upbitConnected = true
-        when (body.required("type").asText()) {
-            "orderbook" -> {
-                val units = body.required("orderbook_units")
-                val book = Book(
-                    units.map { Level(decimal(it, "bid_price"), decimal(it, "bid_size")) },
-                    units.map { Level(decimal(it, "ask_price"), decimal(it, "ask_size")) },
-                    minOf(body.required("timestamp").asLong(), clock.millis()), clock.millis(),
-                )
-                state.put(book)
-                val previous = if (pair == "KRW-USDT") market.fxBook() else null
-                if (pair == "KRW-USDT") market.putFxBook(book)
-                val fxRecovered = pair == "KRW-USDT" && (previous == null || book.time - previous.time > 10_000)
-                events.publishEvent(OrderBookChanged(pair, fxRecovered))
-            }
-            "ticker" -> state.put(Ticker(pair, decimal(body, "trade_price"), decimal(body, "high_price"),
-                decimal(body, "low_price"), decimal(body, "acc_trade_price_24h"),
-                decimal(body, "signed_change_rate").movePointRight(2), body.required("timestamp").asLong()))
-            "trade" -> state.put(Trade(body.required("sequential_id").asText(), decimal(body, "trade_price"),
-                decimal(body, "trade_volume"), body.required("trade_timestamp").asLong(),
-                if (body.required("ask_bid").asText() == "BID") "BUY" else "SELL"))
-            "candle.1s" -> if (pair == "KRW-USDT") updateRate(body)
-            else -> return
-        }
-        if (body.required("type").asText() != "candle.1s") events.publishEvent(MarketChange(pair))
-    }
-
-    private fun updateRate(body: JsonNode) {
-        val time = LocalDateTime.parse(body["candle_date_time_utc"].asText())
-            .toInstant(ZoneOffset.UTC).toEpochMilli()
-        val rate = decimal(body, "trade_price")
-        journals.live.append(listOf(JournalRecord(RecordKind.FX, source = Source.WEBSOCKET,
-            revision = body["timestamp"].asLong(), time = time, rate = rate)))
-        market.put(Rate(time, rate, clock.millis()))
-        market.upbitConnected = true
-        events.publishEvent(MarketChange())
-    }
-
     private fun seedTrades(group: StreamGroup, connection: Connection, attempt: Long) {
         group.symbols.forEach { symbol ->
             if (!connection.isCurrent(attempt)) return
@@ -203,12 +156,11 @@ class ExchangeStreams(
     @PreDestroy fun close() {
         stopped = true
         connections.values.forEach { it.retire() }
-        upbit.retire()
         recoveryExecutor.shutdownNow()
     }
 
-    private inner class Connection(private val group: StreamGroup? = null) {
-        private val name = if (group == null) "Upbit" else "Binance"
+    private inner class Connection(private val group: StreamGroup) {
+        private val name = "Binance"
         @Volatile var socket: WebSocket? = null
         @Volatile private var connecting = false
         @Volatile private var retryAt = 0L
@@ -225,35 +177,8 @@ class ExchangeStreams(
             clearDetail()
         }
 
-        private var wonDetail = emptyList<String>()
-        private var wonTickers = emptySet<String>()
-
-        @Synchronized fun updateWonSubscriptions() {
-            val ws = socket ?: return
-            val tickers = catalog.wonNames.keys
-            val details = (market.detailSymbols().filter { it in tickers } + "KRW-USDT").distinct().sorted()
-            if (details == wonDetail && tickers == wonTickers) return
-            (wonDetail - details.toSet()).forEach { market.symbol(it).clearDetail() }
-            wonDetail = details
-            wonTickers = tickers
-            val subscriptions = listOf(mapOf("ticket" to "papertrading"),
-                mapOf("type" to "candle.1s", "codes" to listOf("KRW-USDT")),
-                mapOf("type" to "ticker", "codes" to tickers), mapOf("type" to "trade", "codes" to details),
-                mapOf("type" to "orderbook", "codes" to details))
-            val attempt = generation
-            ws.sendText(mapper.writeValueAsString(subscriptions), true).whenComplete { _, error ->
-                if (error != null) fail(error, attempt)
-            }
-        }
-
         private fun clearDetail() {
-            if (group == null) {
-                wonDetail.forEach { market.symbol(it).clearDetail() }
-                wonDetail = emptyList()
-                wonTickers = emptySet()
-                market.disconnectFx()
-            }
-            if (group?.detail == true) group.symbols.forEach {
+            if (group.detail) group.symbols.forEach {
                 market.symbol(it).clearDetail()
                 events.publishEvent(MarketChange(it))
             }
@@ -262,10 +187,8 @@ class ExchangeStreams(
         @Synchronized fun ensure(url: String, receive: (JsonNode) -> Unit) {
             if (socket != null && clock.millis() - lastFrame > 60_000) fail(IllegalStateException("heartbeat timeout"))
             if (socket != null || connecting || clock.millis() < retryAt) return
-            if (group != null) {
-                if (clock.millis() < nextBinanceConnect) return
-                nextBinanceConnect = clock.millis() + 1250
-            }
+            if (clock.millis() < nextBinanceConnect) return
+            nextBinanceConnect = clock.millis() + 1250
             connecting = true
             val attempt = ++generation
             client.newWebSocketBuilder().buildAsync(URI.create(URI.create(url).toASCIIString()), listener(receive, attempt))
@@ -288,10 +211,7 @@ class ExchangeStreams(
                 connecting = false
                 lastFrame = clock.millis()
                 failures = 0
-                if (group == null) {
-                    market.startFxStream((clock.millis() / 1000 + 1) * 1000)
-                    updateWonSubscriptions()
-                } else if (group.detail) {
+                if (group.detail) {
                     recoveryExecutor.submit { seedTrades(group, this@Connection, attempt) }
                 }
                 webSocket.request(1)
@@ -352,10 +272,9 @@ class ExchangeStreams(
             connecting = false
             failures = minOf(failures + 1, 6)
             retryAt = clock.millis() + (1000L shl failures) + (0..1000).random()
-            if (group == null) market.disconnectFx()
-            if (group?.marketTickers == true) market.binanceConnected = false
+            if (group.marketTickers) market.binanceConnected = false
             clearDetail()
-            if (group?.detail != true) events.publishEvent(MarketChange())
+            if (!group.detail) events.publishEvent(MarketChange())
             logger.warn("{} 스트림 중단; REST로 누락 구간을 복구하며 재연결합니다: {}", name, failure.message)
         }
     }

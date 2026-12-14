@@ -9,7 +9,6 @@ import com.papertrading.storage.Journals
 import com.papertrading.storage.StorageJobs
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
-import java.math.BigDecimal
 import java.time.Clock
 
 data class MarketStatus(
@@ -55,8 +54,7 @@ class MarketQueries(
     fun symbols() = catalog.symbols
 
     fun validate(key: CandleKey) {
-        val supported = if (key.symbol.startsWith("KRW-")) key.currency == QuoteCurrency.KRW && key.symbol in catalog.wonNames
-            else catalog.contains(key.symbol)
+        val supported = key.currency == QuoteCurrency.USDT && catalog.contains(key.symbol)
         require(supported) { "수집하지 않는 종목입니다: ${key.symbol}" }
     }
 
@@ -77,45 +75,23 @@ class MarketQueries(
 
     internal fun captureSnapshot(key: CandleKey, rate: Rate? = live.rate()): Lazy<MarketSnapshot> {
         val state = live.symbol(key.symbol)
-        if (key.symbol.startsWith("KRW-")) {
-            val snapshot = MarketSnapshot(key.symbol, key.currency, key.interval.code, emptyList(), state.ticker(),
-                state.book(), state.candleTicks().trades, rate, status(), 0)
-            return lazyOf(snapshot)
-        }
-        val factor = if (key.currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price
         val ticks = state.candleTicks()
         val ticker = state.ticker()
         val book = state.book()
         val now = clock.instant()
         return lazy {
             val bars = candles.recent(key, ticks.seconds, rate, now)
-            MarketSnapshot(key.symbol, key.currency, key.interval.code, bars,
-                ticker?.let { if (factor != null) convert(it, factor) else null },
-                book?.let { if (factor != null) convert(it, factor) else null },
-                if (factor == null) emptyList() else ticks.trades.map { it.copy(price = it.price * factor) },
+            MarketSnapshot(key.symbol, key.currency, key.interval.code, bars, ticker, book, ticks.trades,
                 rate, status(), historyCutoff(key.currency, now))
         }
     }
 
     fun overview(currency: QuoteCurrency): MarketsOverview {
+        require(currency == QuoteCurrency.USDT) { "USDT 마켓만 지원합니다." }
         val symbols = catalog.symbols
-        val rate = live.rate()
-        val factor = if (currency == QuoteCurrency.USDT) BigDecimal.ONE else rate?.price
-        val tickers = if (factor == null) emptyList() else symbols.mapNotNull {
-            val ticker = live.symbol(it).ticker() ?: return@mapNotNull null
-            if (currency == QuoteCurrency.USDT) ticker else convert(ticker, factor)
-        }
-        return MarketsOverview(symbols, tickers, rate, status())
+        return MarketsOverview(symbols, symbols.mapNotNull { live.symbol(it).ticker() }, null, status())
     }
 
-    private fun convert(ticker: Ticker, factor: BigDecimal) = ticker.copy(
-        price = ticker.price * factor, high = ticker.high * factor,
-        low = ticker.low * factor, volume = ticker.volume * factor,
-    )
-    private fun convert(book: Book, factor: BigDecimal) = book.copy(
-        bids = book.bids.map { it.copy(price = it.price * factor) },
-        asks = book.asks.map { it.copy(price = it.price * factor) },
-    )
     private fun status() = MarketStatus(live.binanceConnected, live.upbitConnected,
         properties.enabled, storage.error == null, journals.live.pending(), journals.history.pending())
 }

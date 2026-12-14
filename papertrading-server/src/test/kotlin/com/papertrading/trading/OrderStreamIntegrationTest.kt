@@ -14,6 +14,8 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -30,6 +32,8 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -53,7 +57,15 @@ class OrderStreamIntegrationTest {
     @Autowired private lateinit var mapper: ObjectMapper
     @Autowired private lateinit var market: LiveMarket
     @Autowired private lateinit var events: ApplicationEventPublisher
+    @Autowired private lateinit var rankings: InvestorRankings
+    @Autowired private lateinit var jdbc: JdbcClient
+    @Autowired private lateinit var transactions: TransactionTemplate
     @Autowired private lateinit var metrics: MeterRegistry
+
+    @org.junit.jupiter.api.BeforeEach
+    fun clearAccounts() {
+        jdbc.sql("DELETE FROM members").update()
+    }
 
     private fun request(path: String) = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/$path"))
         .timeout(Duration.ofSeconds(10))
@@ -77,20 +89,64 @@ class OrderStreamIntegrationTest {
         return response.body().bufferedReader()
     }
 
-    private fun next(reader: BufferedReader): Pair<String, JsonNode> {
+    private fun next(reader: BufferedReader, portfolio: Boolean = false): Pair<String, JsonNode> {
         var id = ""
+        var name = ""
         while (true) {
             val line = reader.readLine() ?: error("Order stream closed")
             if (line.startsWith("id:")) id = line.substringAfter(':').trim()
-            if (line.startsWith("data:")) return id to mapper.readTree(line.substringAfter(':'))
+            if (line.startsWith("event:")) name = line.substringAfter(':').trim()
+            if (line.startsWith("data:") && (name == "portfolio") == portfolio) return id to mapper.readTree(line.substringAfter(':'))
         }
     }
 
     private fun depth(size: String) {
         val book = Book(listOf(Level(99.toBigDecimal(), 10.toBigDecimal())),
             listOf(Level(100.toBigDecimal(), size.toBigDecimal())), System.currentTimeMillis())
-        market.putFxBook(book)
-        events.publishEvent(OrderBookChanged("KRW-USDT"))
+        market.symbol("BTCUSDT").put(book)
+        events.publishEvent(OrderBookChanged("BTCUSDT"))
+    }
+
+    @Test @Timeout(30)
+    fun `a blocked refresh serves the previous board while price-only changes reach portfolio subscribers`() {
+        val owner = member()
+        depth("2")
+        val buy = post(owner, "trading/orders", """{"requestId":"${UUID.randomUUID()}","asset":"BTC","side":"BUY","quantity":"1"}""")
+        assertThat(buy.statusCode()).isEqualTo(202)
+        connect(owner).use { stream ->
+            val initial = next(stream, portfolio = true).second
+            assertThat(initial["cashUsdt"].asText()).isEqualTo("9900")
+            rankings.refresh()
+            Executors.newSingleThreadExecutor().use { worker ->
+                val refresh = transactions.execute {
+                    jdbc.sql("LOCK TABLE paper_balances IN ACCESS EXCLUSIVE MODE").update()
+                    val old = rankings.view("BTC", RankingBasis.TOTAL, RankingMetric.PROFIT)
+                    assertThat(old.rows.single().profitUsdt).isEqualTo(initial["profitUsdt"].asText())
+                    val pending = worker.submit { rankings.refresh() }
+                    org.awaitility.Awaitility.await().atMost(3, TimeUnit.SECONDS).until {
+                        jdbc.sql("""
+                            SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+                                AND query LIKE '%SELECT b.*, m.nickname FROM paper_balances%')
+                        """.trimIndent()).query(Boolean::class.java).single().also {
+                            jdbc.sql("SELECT pg_stat_clear_snapshot()").query { _, _ -> true }.single()
+                        }
+                    }
+                    val levels = listOf(Level(120.toBigDecimal(), 10.toBigDecimal()))
+                    market.symbol("BTCUSDT").put(Book(levels, levels, System.currentTimeMillis()))
+                    val newer = next(stream, portfolio = true).second
+                    assertThat(newer["profitUsdt"].asText()).isEqualTo("19.76012")
+                    val response = owner.send(request("trading/rankings?scope=BTC").GET().build(),
+                        HttpResponse.BodyHandlers.ofString())
+                    assertThat(response.statusCode()).isEqualTo(200)
+                    assertThat(mapper.readTree(response.body())["rows"][0]["profitUsdt"].asText())
+                        .isEqualTo(old.rows.single().profitUsdt)
+                    pending
+                }!!
+                refresh.get(5, TimeUnit.SECONDS)
+                assertThat(rankings.view("BTC", RankingBasis.TOTAL, RankingMetric.PROFIT).rows.single().profitUsdt)
+                    .isEqualTo("19.76012")
+            }
+        }
     }
 
     @Test @Timeout(60)
@@ -98,12 +154,15 @@ class OrderStreamIntegrationTest {
         val owner = member()
         val outsider = member()
         val orderId = UUID.randomUUID()
+        val oldLimit = """{"requestId":"$orderId","asset":"BTC","side":"BUY","quantity":"1","limitPriceKrw":"100"}"""
+        assertThat(post(owner, "trading/orders", oldLimit).statusCode()).isEqualTo(400)
         depth("1")
         val reader = connect(owner)
         val first = reader.use {
             assertThat(next(it).second.size()).isZero()
+            assertThat(next(it, portfolio = true).second["cashUsdt"].asText()).isEqualTo("10000")
             val ack = post(owner, "trading/orders",
-                """{"requestId":"$orderId","asset":"USDT","side":"BUY","quantity":"3","limitPriceKrw":"100"}""")
+                """{"requestId":"$orderId","asset":"BTC","side":"BUY","quantity":"3","limitPriceUsdt":"100"}""")
             assertThat(ack.statusCode()).isEqualTo(202)
             assertThat(mapper.readTree(ack.body()).fieldNames().asSequence().toList()).containsExactly("requestId")
             assertThat(next(it).second["order"]["status"].asText()).isEqualTo("OPEN")

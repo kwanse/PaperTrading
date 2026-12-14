@@ -12,21 +12,29 @@ internal fun BigDecimal.decimalText(): String = stripTrailingZeros().toPlainStri
 data class Balance(
     val asset: String,
     val quantity: BigDecimal,
-    val costKrw: BigDecimal,
-    val realizedKrw: BigDecimal,
+    val costUsdt: BigDecimal,
+    val realizedUsdt: BigDecimal,
+    val soldCostUsdt: BigDecimal = ZERO,
+    val feesUsdt: BigDecimal = ZERO,
+    val fundUnits: BigDecimal = ZERO,
 ) {
-    fun view() = BalanceView(asset, quantity.decimalText(), costKrw.decimalText(), realizedKrw.decimalText())
+    fun view() = BalanceView(asset, quantity.decimalText(), costUsdt.decimalText(), realizedUsdt.decimalText())
 }
 
-data class BalanceView(val asset: String, val quantity: String, val costKrw: String, val realizedKrw: String)
+data class BalanceView(val asset: String, val quantity: String, val costUsdt: String, val realizedUsdt: String)
 
 internal fun readBalance(row: ResultSet) = Balance(
     row.getString("asset"), row.getBigDecimal("quantity"),
-    row.getBigDecimal("cost_krw"), row.getBigDecimal("realized_krw"),
+    row.getBigDecimal("cost_usdt"), row.getBigDecimal("realized_usdt"),
+    row.getBigDecimal("sold_cost_usdt"), row.getBigDecimal("fees_usdt"), row.getBigDecimal("fund_units"),
 )
 
 @Repository
 class PaperBalances(private val jdbc: JdbcClient) {
+    fun lockCash(member: UUID): Boolean =
+        jdbc.sql("SELECT member_id FROM paper_balances WHERE member_id = ? AND asset = 'USDT' FOR UPDATE")
+            .param(member).query(UUID::class.java).optional().isPresent
+
     fun forMember(member: UUID): List<Balance> =
         jdbc.sql("SELECT * FROM paper_balances WHERE member_id = ? ORDER BY asset")
             .param(member).query { row, _ -> readBalance(row) }.list()
