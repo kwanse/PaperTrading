@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Trophy } from 'lucide-react';
 import { PriceChart } from '../features/market/PriceChart';
 import { LiveOrderBook, RecentTrades } from '../features/market/LiveOrderBook';
 import { ExchangeMarketList } from '../features/market/ExchangeMarketList';
@@ -31,10 +31,17 @@ function Terminal({ coin, session, demo }: {
   const price = currentMarketPrice(frame);
   const before = feed.history ? feed.history.before : bars[0]?.time;
   const online = feed.connection === 'connected' && frame?.status.binance;
+  const rankingQuery = new URLSearchParams({ scope: coin.symbol });
   return <div className="terminal market-KRW">
     <div className="terminal-path"><nav><Link to="/markets">거래소</Link><ChevronRight size={13} />
       <span>바이낸스 현물</span></nav>
-      <span className={'exchange-status ' + (online ? 'online' : '')}>{online ? '실시간 시세' : '시세 연결 대기'}</span></div>
+      <div className="terminal-path-actions">
+        <span className={'exchange-status ' + (online ? 'online' : '')}>{online ? '실시간 시세' : '시세 연결 대기'}</span>
+        <Link className="exchange-action" to={'/rankings?' + rankingQuery}>
+          <Trophy size={15} aria-hidden="true" />{coin.symbol} 랭킹
+        </Link>
+      </div>
+    </div>
     <nav className="mobile-exchange-nav" aria-label="거래 화면 이동">
       <a href="#chart">차트</a><a href="#order">주문</a><a href="#book">호가</a><a href="#pairs">종목</a>
     </nav>
