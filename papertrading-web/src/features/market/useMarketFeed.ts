@@ -69,9 +69,35 @@ export function useMarketFeed(selection: MarketSelection) {
   const [exhaustedBefore, setExhaustedBefore] = useState<number | null>(null);
   const request = useRef<AbortController>();
   const generation = useRef(0);
+  const historyBefore = useRef<number>();
+
+  const loadOlder = useCallback(async (before: number) => {
+    if (request.current && !request.current.signal.aborted) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const current = generation.current;
+    setLoading(true); setHistoryError('');
+    try {
+      const page = await readCandlePage({ symbol, currency, interval }, controller.signal, before);
+      if (current === generation.current && !controller.signal.aborted) {
+        if (page.candles.length) {
+          historyBefore.current = before;
+          setHistory(page);
+        } else setExhaustedBefore(before);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && current === generation.current) {
+        setHistoryError(error instanceof Error ? error.message : '과거 캔들 조회 오류');
+      }
+    } finally {
+      if (request.current === controller) request.current = undefined;
+      if (current === generation.current && !controller.signal.aborted) setLoading(false);
+    }
+  }, [symbol, currency, interval]);
 
   useEffect(() => {
     generation.current += 1;
+    historyBefore.current = undefined;
     request.current?.abort();
     setFrame(null); setHistory(null); setHistoryError(''); setLoading(false); setConnection('connecting');
     setExhaustedBefore(null);
@@ -101,7 +127,10 @@ export function useMarketFeed(selection: MarketSelection) {
       if (message.sequence <= sequence && message.type !== 'snapshot') return;
       if (!matchesSelection(message.payload, subscription)) return;
       sequence = message.sequence;
-      if (message.type === 'snapshot') void includeHistory(message.payload);
+      if (message.type === 'snapshot') {
+        void includeHistory(message.payload);
+        if (historyBefore.current !== undefined) void loadOlder(historyBefore.current);
+      }
       setFrame((previous) => {
         if (message.type === 'trade') return previous && applyTradeUpdate(previous, message.payload);
         const candles = message.type === 'snapshot' ? message.payload.candles
@@ -115,33 +144,12 @@ export function useMarketFeed(selection: MarketSelection) {
       if (state !== 'connected') setFrame((previous) => previous ? { ...previous, book: null } : null);
     });
     return () => { initialHistory?.abort(); unsubscribe(); };
-  }, [symbol, currency, interval]);
+  }, [symbol, currency, interval, loadOlder]);
 
   useEffect(() => () => { generation.current += 1; request.current?.abort(); }, []);
 
-  const loadOlder = useCallback(async (before: number) => {
-    if (request.current && !request.current.signal.aborted) return;
-    const controller = new AbortController();
-    request.current = controller;
-    const current = generation.current;
-    setLoading(true); setHistoryError('');
-    try {
-      const page = await readCandlePage({ symbol, currency, interval }, controller.signal, before);
-      if (current === generation.current && !controller.signal.aborted) {
-        if (page.candles.length) setHistory(page);
-        else setExhaustedBefore(before);
-      }
-    } catch (error) {
-      if (!controller.signal.aborted && current === generation.current) {
-        setHistoryError(error instanceof Error ? error.message : '과거 캔들 조회 오류');
-      }
-    } finally {
-      if (request.current === controller) request.current = undefined;
-      if (current === generation.current && !controller.signal.aborted) setLoading(false);
-    }
-  }, [symbol, currency, interval]);
-
   function returnToLive() {
+    historyBefore.current = undefined;
     request.current?.abort(); setLoading(false); setHistory(null); setHistoryError('');
   }
   return { frame, connection, history, historyError, loading, exhaustedBefore, loadOlder, returnToLive };

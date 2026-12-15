@@ -1,5 +1,6 @@
 package com.papertrading.storage
 
+import com.papertrading.exchange.RecoveryJobs
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -12,6 +13,7 @@ class StorageJobs(
     private val materializer: Materializer,
     private val store: CandleStore,
     private val archive: DailyCandleArchive,
+    private val recovery: RecoveryJobs,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val errors = ConcurrentHashMap<String, String>()
@@ -22,7 +24,7 @@ class StorageJobs(
     @Scheduled(cron = "0 0 0 * * *", zone = "UTC")
     @Synchronized fun archiveClosedDays() = guarded("dailyArchive") {
         archiveNeedsRetry = true
-        val cleaned = archive.run {
+        val cleaned = archive.run(recovery.archiveBefore()) {
             val targets = listOf(journals.live, journals.history).associateWith { it.lastSequence() }
             for ((journal, tail) in targets) {
                 while (!journal.acknowledgedThrough(tail)) writer.flush(journal)

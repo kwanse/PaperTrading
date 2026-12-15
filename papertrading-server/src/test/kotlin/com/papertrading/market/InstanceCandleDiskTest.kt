@@ -55,7 +55,7 @@ class InstanceCandleDiskTest {
                     return mock.put(key, bytes)
                 }
             }
-            DailyCandleArchive(reopened, transport, props, clock) {}.run {}
+            DailyCandleArchive(reopened, transport, props, clock) {}.run(midnight.toEpochMilli()) {}
             assertThat(restored).isEqualTo(symbols)
             assertThat(reopened.localFrom()).isEqualTo(midnight.toEpochMilli())
         }

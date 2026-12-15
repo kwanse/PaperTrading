@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.time.Clock
-import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneOffset
 
 @Component
@@ -20,31 +20,55 @@ class RecoveryJobs(
     private val journals: Journals,
     private val clock: Clock,
 ) {
+    private companion object {
+        const val PAGE_MILLIS = 1000L * 1000
+        const val RECENT_WINDOW = 300_000L
+    }
+
     private val logger = LoggerFactory.getLogger(javaClass)
     @Volatile final var error: String? = null
         private set
 
     @Scheduled(fixedDelay = 100, initialDelay = 2000) fun recentCandles() = guarded {
         val symbol = catalog.nextSymbol("recent") ?: return@guarded
-        val end = clock.millis() / 1000 * 1000 - 2000
+        val end = closedBefore()
         val key = "recent:$symbol"
-        val start = maxOf(store.cursor(key) ?: (end - 300_000),
+        val start = maxOf(store.cursor(key) ?: (end - RECENT_WINDOW),
             if (properties.dailyArchive) Interval.DAY.start(clock.millis())
             else historyCutoff(QuoteCurrency.USDT, clock.instant()) / 1000 * 1000)
         if (start >= end) return@guarded
-        val pageEnd = minOf(end, start + 1_000_000)
+        val pageEnd = minOf(end, start + PAGE_MILLIS)
         recoverPage(symbol, key, start, pageEnd)
     }
 
-    @Scheduled(fixedDelay = 1000, initialDelay = 4000) fun todayCandles() = guarded {
+    @Scheduled(fixedDelay = 150, initialDelay = 4000) fun historicalCandles() = guarded {
         val symbol = catalog.nextSymbol("day") ?: return@guarded
-        val today = LocalDate.now(clock)
-        val key = "day:$symbol:$today"
-        val start = store.cursor(key) ?: today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val end = minOf(start + 1_000_000, clock.millis() / 1000 * 1000 - 300_000)
+        val cursor = historyStart(symbol)
+        val day = Interval.DAY.start(cursor)
+        // Reuse the verified part of this UTC day when upgrading an existing installation.
+        val date = Instant.ofEpochMilli(day).atZone(ZoneOffset.UTC).toLocalDate()
+        val dayKey = "day:$symbol:$date"
+        val start = maxOf(cursor, store.cursor(dayKey) ?: day)
+        val end = minOf(start + PAGE_MILLIS, day + Interval.DAY.seconds * 1000, closedBefore())
         if (start >= end) return@guarded
+        val key = if (properties.dailyArchive) historyKey(symbol) else dayKey
         recoverPage(symbol, key, start, end)
     }
+
+    fun archiveBefore(): Long {
+        if (!properties.dailyArchive) return 0
+        return catalog.symbols.minOfOrNull { store.cursor(historyKey(it)) ?: 0L } ?: 0L
+    }
+
+    private fun historyKey(symbol: String) = "history-through:$symbol"
+
+    private fun historyStart(symbol: String): Long {
+        if (!properties.dailyArchive) return Interval.DAY.start(clock.millis())
+        val cutoff = historyCutoff(QuoteCurrency.USDT, clock.instant())
+        return maxOf(store.localFrom(), store.cursor(historyKey(symbol)) ?: 0, Interval.DAY.start(cutoff))
+    }
+
+    private fun closedBefore() = Interval.SECOND.start(clock.millis()) - 2000
 
     private fun recoverPage(symbol: String, key: String, start: Long, end: Long) {
         val missing = store.firstMissingSeconds(symbol, start, end)

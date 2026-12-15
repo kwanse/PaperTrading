@@ -16,12 +16,13 @@ class DailyCandleArchive(
     private val clock: Clock,
     private val events: ApplicationEventPublisher,
 ) {
-    @Synchronized fun run(flushPending: () -> Unit): Boolean {
+    @Synchronized fun run(recoveredBefore: Long, flushPending: () -> Unit): Boolean {
         if (!properties.dailyArchive) return true
         val today = Interval.DAY.start(clock.millis())
+        val readyBefore = minOf(today, Interval.DAY.start(recoveredBefore))
         var day = store.localFrom()
-        if (day < today) flushPending()
-        while (day < today) {
+        if (day < readyBefore) flushPending()
+        while (day < readyBefore) {
             do {
                 val pending = store.disk.view { store.pending(it, day) }
                 for (item in pending) upload(item)
@@ -29,7 +30,8 @@ class DailyCandleArchive(
             events.publishEvent(CandleDayPublished(day))
             day += DAY_MILLIS
         }
-        return store.prunePublished()
+        val cleaned = store.prunePublished()
+        return cleaned && day >= today
     }
 
     private fun upload(item: PendingObject) {

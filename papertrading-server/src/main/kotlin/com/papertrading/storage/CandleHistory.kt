@@ -33,8 +33,9 @@ class CandleHistory(
 
     fun livePage(query: CandleQuery): List<Bar> {
         if (!properties.dailyArchive) return store.page(query)
-        val today = liveFrom(clock.millis())
-        return pageSince(query, query.key.interval.start(today))
+        val localStart = query.key.interval.start(store.localFrom())
+        val cutoff = historyCutoff(query.key.currency, clock.instant())
+        return pageSince(query, maxOf(cutoff, localStart))
     }
 
     fun children(key: CandleKey, start: Long, end: Long): List<Bar> {
@@ -56,7 +57,13 @@ class CandleHistory(
     private fun readDays(query: CandleQuery, cutoff: Long, loadPack: (PackInterval) -> List<Bar>): List<Bar> {
         val today = liveFrom(clock.millis())
         val (local, packs) = store.disk.view { view ->
-            val local = todayBars(view, query, today, maxOf(today, cutoff))
+            val current = todayBars(view, query, today, maxOf(today, cutoff))
+            val localFrom = maxOf(store.localFrom(view), cutoff)
+            val remaining = query.limit - current.size
+            val local = if (remaining > 0 && localFrom < today) {
+                val previous = query.copy(before = minOf(query.before, today), limit = remaining)
+                store.page(view, previous, localFrom) + current
+            } else current
             val packs = if (local.size >= query.limit) emptyList() else store.packs(view, query.key.symbol,
                 Interval.DAY.start(cutoff), minOf(query.before, today))
             local to packs

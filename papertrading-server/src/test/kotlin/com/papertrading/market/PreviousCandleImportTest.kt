@@ -48,7 +48,7 @@ class PreviousCandleImportTest {
             val bar = Bar(today, price, price, price, price, price, price)
             BatchWriter(store, clock).commit(UUID.randomUUID(), listOf(JournalEntry(1,
                 JournalRecord(RecordKind.CANDLE, key.symbol, bar, Source.WEBSOCKET, 1))))
-            assertThat(DailyCandleArchive(store, archive, props, clock) {}.run {}).isTrue()
+            assertThat(DailyCandleArchive(store, archive, props, clock) {}.run(today) {}).isTrue()
             assertThat(store.between(key, yesterday, today)).isEmpty()
         }
         val unreachable = props.copy(previousCandleUrl = "jdbc:postgresql://127.0.0.1:1/unreachable")
