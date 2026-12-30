@@ -1,7 +1,7 @@
 plugins {
     kotlin("jvm") version "2.1.20"
     kotlin("plugin.spring") version "2.1.20"
-    id("org.springframework.boot") version "3.5.5"
+    id("org.springframework.boot") version "3.5.16"
     id("io.spring.dependency-management") version "1.1.7"
 }
 
@@ -10,6 +10,11 @@ version = "0.1.0"
 
 kotlin { jvmToolchain(21) }
 repositories { mavenCentral() }
+
+// Security patches released after the Spring Boot 3.5 BOM.
+extra["jackson-bom.version"] = "2.21.10"
+extra["postgresql.version"] = "42.7.15"
+extra["tomcat.version"] = "10.1.63"
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
