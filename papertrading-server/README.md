@@ -23,7 +23,8 @@ cd papertrading-server
 | `MARKET_CANDLE_PATH` | `./var/candles` | 인스턴스의 RocksDB 캔들 저장 디렉터리 |
 | `MARKET_JOURNAL_PATH` | `./var/journal` | 수신 후 배치 반영을 기다리는 두 RocksDB 저널 |
 | `MARKET_DAILY_ARCHIVE` | `true` | UTC 일별 이관과 PackStorage 조회. `false`는 전체 과거 데이터를 인스턴스 디스크에 복구 |
-| `MARKET_PACK_STORAGE_URL` | `http://127.0.0.1:8081` | PackStorage HTTP 서버 주소 |
+| `MARKET_PACK_STORAGE_URL` | `http://127.0.0.1:8081` | PackStorage 기본 주소. 원격 접속은 HTTPS 사용 |
+| `MARKET_PACK_STORAGE_TOKEN_FILE` | 비어 있음 | PackStorage 인증 토큰 한 줄이 들어 있는 로컬 파일의 경로 |
 | `MARKET_ARCHIVE_PATH` | `./var/archives` | ZIP 다운로드 임시 경로 |
 | `MARKET_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | 브라우저 WebSocket 출처 |
 | `PORT` | `8080` | 서버 포트 |
@@ -41,10 +42,22 @@ cd papertrading-server
 - 파일에는 UTC 날짜와 버전을 기록합니다. 시각은 직전 봉과의 초 차이, 시가는 직전 종가와의 차이,
   고가·저가·종가는 현재 시가와의 차이로 표현합니다. 소수는 스케일과 부호 있는 정수로 기록하고
   거래량·거래대금·표본 수·완료 여부를 함께 Zstd 레벨 9로 압축합니다.
-- PackStorage 서버를 별도 포트로 실행합니다. 기본 연동 포트는 8081입니다. 종목, UTC 날짜의 시작 시각(밀리초),
-  압축 데이터의 SHA-256으로 키 `candles/{symbol}/{day}/{sha256}`를 구성하고 블록 0에 PUT합니다.
-  업로드한 블록을 GET해 체크섬을 검증한 뒤 RocksDB에 조회용 인덱스를 기록합니다.
-  날짜 전체의 업로드가 완료되면 공개합니다. 업로드가 실패하면 원본을 보존하고 1분마다 재시도합니다.
+- PackStorage와 연결할 때 서버에 설정한 값과 동일한 Bearer 토큰을 별도 파일에 두고
+  `MARKET_PACK_STORAGE_TOKEN_FILE`로 경로를 지정합니다. 기본 연동 포트는 8081입니다.
+  연결 주소에 인증 정보를 넣지 않습니다. 일별 이관을 비활성화하면 PackStorage를 호출하지 않습니다.
+- 새 이관은 종목별 키 `candles/{symbol}`에 0부터 연속된 블록 번호로 PUT합니다. 한 종목의 키는
+  한 생산자가 소유해야 합니다. 링을 쓸 때는 PackStorage의 `packstorage.ring.keys`에 각 키를 등록하고
+  `overflow: REJECT`를 사용합니다. 신규 종목도 등록해야 합니다. HTTP 403은 등록 여부를, 507은 키별
+  용량과 슬롯 수, 디스크 여유를 확인합니다. 일별 이관은 전체 종목이 성공해야 날짜를 공개합니다.
+- 전송할 블록 번호와 압축 본문을 먼저 RocksDB에 기록합니다. PUT 후 GET으로 체크섬을 검증하면
+  종목별 다음 번호, 날짜별 번호와 SHA-256, 만료 목록을 한 번에 확정합니다. 재시도는 같은 번호와
+  본문을 사용합니다. 이관 중 원본이 정정되면 다음 번호에 정정본을 저장하고 최신 버전만 공개합니다.
+- 일별 이관 작업은 USDT 조회 기간인 5년을 완전히 벗어난 UTC 날짜의 신규 형식 블록을 명시적으로
+  삭제합니다. 삭제 응답을 받지 못하면 재시도합니다. 기존 체크섬 전용 인덱스는 계속
+  `candles/{symbol}/{day}/{sha256}`의 블록 0으로 읽고 자동 삭제하지 않습니다.
+- 차트에서 여러 날이 필요하면 종목 내 연속 번호를 최대 8개씩 오름차순 범위 요청으로 읽고
+  길이와 각 본문의 체크섬을 검증합니다. 범위에 누락된 날이 있으면 단건 조회로 남은 날짜를 확인합니다.
+  복구 시 캔들 디렉터리의 블록 번호와 서버의 저장 상태가 일치하도록 두 저장소를 함께 보존합니다.
 - 차트는 복구 중인 날짜의 디스크 데이터와 진행 중인 봉을 표시합니다. 이관이 끝난 날짜는 인덱스에 등록된
   PackStorage 블록을 읽어 요청 간격으로 집계합니다. 연결된 차트는 이관이 끝나면 해당 이력을 다시 조회합니다.
   이관된 블록을 읽을 수 없거나 거래소가 해당 초봉을 제공하지 않으면 그 시간은 빈 구간으로 남습니다.
