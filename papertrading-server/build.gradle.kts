@@ -19,7 +19,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
-    implementation("org.rocksdb:rocksdbjni:9.10.0")
+    implementation("org.rocksdb:rocksdbjni:11.14.0")
     implementation("com.github.luben:zstd-jni:1.5.7-6")
     implementation("org.postgresql:postgresql")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
