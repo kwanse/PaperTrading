@@ -9,7 +9,6 @@ import java.nio.file.Path
 import java.time.Clock
 
 internal data class DiskCandle(val bar: Bar, val rank: Int = 0, val revision: Long = 0)
-internal data class PendingObject(val key: CandleObjectKey, val revision: Long)
 
 @Repository
 class CandleStore(
@@ -110,28 +109,20 @@ class CandleStore(
         return if (expected < end) expected until end else null
     }
 
-    internal fun encode(key: CandleObjectKey): ByteArray = disk.view { view ->
+    internal fun encode(view: DiskView, key: CandleObjectKey): ByteArray {
         val prefix = prefix(CandleKey(key.symbol, QuoteCurrency.USDT, Interval.SECOND), key.day)
-        view.scan(prefix, afterPrefix(prefix)) { rows -> DailyCandleCodec.encode(key.day, rows.map(::bar)) }
+        return view.scan(prefix, afterPrefix(prefix)) { rows -> DailyCandleCodec.encode(key.day, rows.map(::bar)) }
     }
 
     private fun bar(entry: DiskEntry) = mapper.readValue(entry.value, DiskCandle::class.java).bar
 
-    internal fun pending(view: DiskView, day: Long): List<PendingObject> {
+    internal fun pending(view: DiskView, day: Long): List<CandleObjectKey> {
         val prefix = "object/${stamp(day)}/"
         return view.entries(prefix).mapNotNull {
             val symbol = it.key.removePrefix(prefix)
             val revision = it.value.text().toLong()
             if (view.get("pack-receipt/${stamp(day)}/$symbol")?.text()?.toLong() == revision) null
-            else PendingObject(CandleObjectKey(symbol, day), revision)
-        }
-    }
-
-    internal fun confirm(item: PendingObject, checksum: String) = disk.update { tx ->
-        val suffix = "${stamp(item.key.day)}/${item.key.symbol}"
-        if (tx.get("object/$suffix")?.text()?.toLong() == item.revision) {
-            tx.put("pack-receipt/$suffix", item.revision.toString().bytes())
-            tx.put("pack/${item.key.symbol}/${stamp(item.key.day)}", checksum.bytes())
+            else CandleObjectKey(symbol, day)
         }
     }
 
@@ -140,8 +131,12 @@ class CandleStore(
         if (published <= from) return emptyList()
         val prefix = "pack/$symbol/"
         return view.scan(prefix + stamp(from), prefix + stamp(published), reverse = true) { rows ->
-            rows.map { CandlePack(CandleObjectKey(symbol, it.key.removePrefix(prefix).toLong()), it.value.text()) }
-                .toList()
+            rows.map {
+                val day = it.key.removePrefix(prefix).toLong()
+                val receipt = it.value.text()
+                val number = if (':' in receipt) receipt.substringBefore(':').toLong() else null
+                CandlePack(CandleObjectKey(symbol, day, number), receipt.substringAfter(':'))
+            }.toList()
         }
     }
 
