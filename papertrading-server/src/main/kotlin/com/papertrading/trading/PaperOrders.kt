@@ -57,7 +57,8 @@ class PaperOrders(
                 val priority = jdbc.sql("""
                     INSERT INTO paper_open_orders(member_id, request_id, limit_price, quote_amount, reserved_asset, reserved_quantity)
                     VALUES (?, ?, ?, ?, ?, ?) RETURNING priority
-                """.trimIndent()).params(member, order.requestId, limit.price, limit.amount, asset, limit.reserve)
+                """.trimIndent())
+                    .params(listOf(member, order.requestId, limit.price, limit.amount, asset, limit.reserve))
                     .query(Long::class.java).single()
                 events?.publishEvent(QueuedOrder(member, order.requestId, receipt.pair(), terms.side, limit.price, priority))
                 return@execute receipt
@@ -75,7 +76,7 @@ class PaperOrders(
             }
             if (available < required) return@execute reject(member, initial, "주문 가능 잔액이 부족합니다.")
             settle(member, initial.copy(version = 0), terms, plan, account)
-        }!!
+        }
     }
 
     private fun reject(member: UUID, receipt: Receipt, reason: String) =
@@ -115,10 +116,10 @@ class PaperOrders(
                 maxGross - spentGross
             }
             jdbc.sql("UPDATE paper_open_orders SET quote_amount = ?, reserved_quantity = ? WHERE member_id = ? AND request_id = ?")
-                .params(remaining, reserve, order.member, order.id).update()
+                .params(listOf(remaining, reserve, order.member, order.id)).update()
         }
         updated.active()
-    }!!
+    }
 
     private fun settle(member: UUID, receipt: Receipt, terms: OrderTerms, plan: FillPlan, account: Map<String, Balance>): Receipt {
         val updated = receipt.execute(plan, clock.instant())
@@ -140,7 +141,7 @@ class PaperOrders(
             ledger.save(member, it)
             removeReservation(member, it)
         }
-    }!!
+    }
 
     private fun removeReservation(member: UUID, receipt: Receipt) {
         jdbc.sql("DELETE FROM paper_open_orders WHERE member_id = ? AND request_id = ?")

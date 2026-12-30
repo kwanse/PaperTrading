@@ -1,11 +1,11 @@
 package com.papertrading.market
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.storage.DurableJournal
 import com.papertrading.storage.JournalLimits
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Path
 
 class JournalTest {

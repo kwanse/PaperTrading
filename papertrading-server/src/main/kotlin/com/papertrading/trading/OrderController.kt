@@ -21,7 +21,7 @@ class OrderController(private val orders: PaperOrders) {
     fun submit(@RequestBody order: OrderRequest, request: HttpServletRequest): ResponseEntity<*> {
         val receipt = orders.submit(request.requireMemberId(), order)
         if (receipt.status == OrderStatus.REJECTED)
-            return ResponseEntity.unprocessableEntity().body(mapOf("message" to receipt.message))
+            return ResponseEntity.unprocessableContent().body(mapOf("message" to receipt.message))
         return ResponseEntity.accepted().body(OrderAcknowledgment(receipt.requestId))
     }
 

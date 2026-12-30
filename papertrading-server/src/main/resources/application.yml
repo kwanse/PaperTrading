@@ -20,8 +20,7 @@ spring:
     # Existing member databases may already have V5–V7 without the candle migrations V3 and V4.
     out-of-order: true
   jackson:
-    serialization:
-      write-dates-as-timestamps: false
+    use-jackson2-defaults: true
   task:
     scheduling:
       pool:

@@ -30,19 +30,20 @@ class MemberConfiguration {
 
 @Service
 class MemberService(private val jdbc: JdbcClient, private val passwords: PasswordEncoder) {
-    private val missingMemberHash = passwords.encode("unused member credential")
+    private val missingMemberHash = checkNotNull(passwords.encode("unused member credential"))
 
     fun register(request: MemberCredentials): AuthenticatedMember {
         require(request.loginId.isNotEmpty()) { "아이디를 입력해 주세요." }
         require(request.password.isNotEmpty()) { "비밀번호를 입력해 주세요." }
         val member = MemberProfile(request.loginId.lowercase(), generateNickname())
+        val hash = checkNotNull(passwords.encode(request.password)) { "비밀번호 해시 생성 실패" }
         val id = jdbc.sql(
             """
             INSERT INTO members (login_id, password_hash, nickname) VALUES (?, ?, ?)
             ON CONFLICT ON CONSTRAINT members_login_id_unique DO NOTHING
             RETURNING member_id
             """.trimIndent()
-        ).params(member.loginId, passwords.encode(request.password), member.nickname)
+        ).params(member.loginId, hash, member.nickname)
             .query(UUID::class.java)
             .optional()
             .orElseThrow { ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다.") }

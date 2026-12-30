@@ -1,7 +1,5 @@
 package com.papertrading.exchange
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
 import com.papertrading.storage.Journals
@@ -10,6 +8,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.io.ByteArrayOutputStream
 import java.math.RoundingMode
 import java.net.URI
@@ -36,7 +36,7 @@ class ExchangeStreams(
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val exchangeReader = mapper.reader().with(
-        com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS
+        tools.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS
     )
     private val recoveryExecutor = Executors.newSingleThreadExecutor()
     private val connections = ConcurrentHashMap<StreamGroup, Connection>()
@@ -71,7 +71,7 @@ class ExchangeStreams(
         seededSymbols = symbols
         nextTickerSeed = clock.millis() + 60000
         rest.tickers().forEach { row ->
-            val symbol = row["symbol"].asText()
+            val symbol = row["symbol"].asString()
             if (catalog.contains(symbol)) {
                 market.symbol(symbol).put(Ticker(symbol, decimal(row, "lastPrice"), decimal(row, "highPrice"),
                     decimal(row, "lowPrice"), decimal(row, "quoteVolume"), decimal(row, "priceChangePercent"),
@@ -82,7 +82,7 @@ class ExchangeStreams(
     }
 
     internal fun binanceMessage(root: JsonNode) {
-        val stream = root["stream"]?.asText() ?: return
+        val stream = root["stream"]?.asString() ?: return
         if (stream == MARKET_TICKERS) {
             updateMarketTickers(root.required("data"))
             return
@@ -106,7 +106,7 @@ class ExchangeStreams(
                 events.publishEvent(OrderBookChanged(symbol))
             }
             stream.endsWith("@trade") -> {
-                val trade = Trade(body["t"].asText(), decimal(body, "p"), decimal(body, "q"),
+                val trade = Trade(body["t"].asString(), decimal(body, "p"), decimal(body, "q"),
                     body["T"].asLong(), if (body["m"].asBoolean()) "SELL" else "BUY")
                 events.publishEvent(MarketChange(symbol, advance = state.put(trade)))
                 return
@@ -119,7 +119,7 @@ class ExchangeStreams(
     private fun updateMarketTickers(rows: JsonNode) {
         val updated = mutableSetOf<String>()
         for (row in rows) {
-            val symbol = row.required("s").asText()
+            val symbol = row.required("s").asString()
             if (!catalog.contains(symbol)) continue
             val open = decimal(row, "o")
             if (open.signum() <= 0) continue
@@ -139,7 +139,7 @@ class ExchangeStreams(
                 val rows = rest.trades(symbol)
                 if (!connection.isCurrent(attempt)) return
                 rows.forEach { row ->
-                    market.symbol(symbol).seedTrade(Trade(row["id"].asText(), decimal(row, "price"),
+                    market.symbol(symbol).seedTrade(Trade(row["id"].asString(), decimal(row, "price"),
                         decimal(row, "qty"), row["time"].asLong(),
                         if (row["isBuyerMaker"].asBoolean()) "SELL" else "BUY"), clock.millis())
                 }
@@ -150,8 +150,10 @@ class ExchangeStreams(
         }
     }
 
-    private fun decimal(row: JsonNode, name: String) = row[name].asText().toBigDecimal()
-    private fun levels(rows: JsonNode) = rows.map { Level(it[0].asText().toBigDecimal(), it[1].asText().toBigDecimal()) }
+    private fun decimal(row: JsonNode, name: String) = row[name].asString().toBigDecimal()
+    private fun levels(rows: JsonNode) = rows.values().map {
+        Level(it[0].asString().toBigDecimal(), it[1].asString().toBigDecimal())
+    }
 
     @PreDestroy fun close() {
         stopped = true

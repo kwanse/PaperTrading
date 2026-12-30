@@ -1,8 +1,8 @@
 package com.papertrading.trading
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 import java.math.BigDecimal
 import java.time.ZoneOffset
 import java.util.UUID

@@ -1,6 +1,5 @@
 package com.papertrading.market
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.api.LiveCandleSeries
 import com.papertrading.storage.*
@@ -9,6 +8,7 @@ import com.sun.net.httpserver.HttpServer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.net.InetSocketAddress
 import java.net.http.HttpClient
 import java.nio.file.Path

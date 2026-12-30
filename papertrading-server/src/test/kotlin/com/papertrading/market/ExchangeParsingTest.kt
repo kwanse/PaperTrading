@@ -1,13 +1,14 @@
 package com.papertrading.market
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.exchange.activeUsdtSymbols
-import com.papertrading.exchange.streamGroups
 import com.papertrading.exchange.archiveBar
 import com.papertrading.exchange.epochMillis
+import com.papertrading.exchange.streamGroups
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.JsonNode
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 class ExchangeParsingTest {
     @Test fun `active spot catalog keeps unicode USDT pairs and excludes other markets`() {
@@ -18,7 +19,7 @@ class ExchangeParsingTest {
             listOf("OLDUSDT", "USDT", "BREAK", true),
             listOf("OFFUSDT", "USDT", "TRADING", false),
         ).map { mapOf("symbol" to it[0], "quoteAsset" to it[1], "status" to it[2], "isSpotTradingAllowed" to it[3]) }
-        val exchange = jacksonObjectMapper().valueToTree<com.fasterxml.jackson.databind.JsonNode>(mapOf("symbols" to rows))
+        val exchange = jacksonObjectMapper().valueToTree<JsonNode>(mapOf("symbols" to rows))
         assertThat(activeUsdtSymbols(exchange)).containsExactly("BTCUSDT", "牛来USDT")
     }
 

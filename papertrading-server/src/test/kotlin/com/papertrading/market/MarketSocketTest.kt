@@ -1,14 +1,12 @@
 package com.papertrading.market
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.api.MarketSocket
 import com.papertrading.exchange.ExchangeStreams
 import com.papertrading.storage.CandleDayPublished
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
-import org.mockito.Mockito
 import org.junit.jupiter.api.io.TempDir
+import org.mockito.Mockito
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -19,6 +17,8 @@ import org.springframework.test.context.DynamicPropertySource
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.TextMessage
 import org.springframework.web.socket.WebSocketSession
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.WebSocket
@@ -58,8 +58,8 @@ class MarketSocketTest {
             val initial = inbox.next()
             events.publishEvent(CandleDayPublished(0))
             val refresh = inbox.next()
-            assertThat(refresh["type"].asText()).isEqualTo("snapshot")
-            assertThat(refresh["payload"]["symbol"].asText()).isEqualTo("BTCUSDT")
+            assertThat(refresh["type"].asString()).isEqualTo("snapshot")
+            assertThat(refresh["payload"]["symbol"].asString()).isEqualTo("BTCUSDT")
             assertThat(refresh["sequence"].asLong()).isGreaterThan(initial["sequence"].asLong())
         } finally {
             socket.sendClose(WebSocket.NORMAL_CLOSURE, "").join()
@@ -72,7 +72,7 @@ class MarketSocketTest {
             .buildAsync(URI.create("ws://127.0.0.1:$port/ws/market"), inbox).join()
         try {
             socket.sendText("""{"currency":"USDT"}""", true).join()
-            val symbols = inbox.next()["payload"]["symbols"].map { it.asText() }
+            val symbols = inbox.next()["payload"]["symbols"].values().map { it.asString() }
             assertThat(symbols).containsExactly("BTCUSDT", "ETHUSDT")
             val btc = mapOf("s" to "BTCUSDT", "E" to 100, "o" to "10", "c" to "12",
                 "h" to "15", "l" to "8", "q" to "120")
@@ -80,11 +80,12 @@ class MarketSocketTest {
             fun receiveBatch(rows: List<Map<String, Any>>): JsonNode {
                 streams.binanceMessage(mapper.valueToTree(mapOf("stream" to "!miniTicker@arr", "data" to rows)))
                 val frame = inbox.next()
-                assertThat(frame["type"].asText()).isEqualTo("overview")
+                assertThat(frame["type"].asString()).isEqualTo("overview")
                 return frame["payload"]["tickers"]
             }
             assertThat(receiveBatch(listOf(btc, eth)).size()).isEqualTo(2)
-            val latest = receiveBatch(listOf(btc + mapOf("E" to 101, "c" to "14"))).associateBy { it["symbol"].asText() }
+            val latest = receiveBatch(listOf(btc + mapOf("E" to 101, "c" to "14")))
+                .associateBy { it["symbol"].asString() }
             assertThat(latest.getValue("BTCUSDT")["price"].asInt()).isEqualTo(14)
             assertThat(latest.getValue("ETHUSDT")["price"].asInt()).isEqualTo(11)
         } finally {
@@ -98,7 +99,7 @@ class MarketSocketTest {
             .buildAsync(URI.create("ws://127.0.0.1:$port/ws/market"), inbox).join()
         try {
             socket.sendText("""{"symbol":"BTCUSDT","currency":"USDT","interval":"15m"}""", true).join()
-            assertThat(inbox.next()["type"].asText()).isEqualTo("snapshot")
+            assertThat(inbox.next()["type"].asString()).isEqualTo("snapshot")
             val second = Interval.SECOND.start(System.currentTimeMillis())
             trade("ETHUSDT", 1, 99, second)
             val prices = listOf(10, 14, 11)
@@ -106,7 +107,7 @@ class MarketSocketTest {
             for ((index, price) in prices.withIndex()) {
                 val message = inbox.next()
                 val compact = index > 0
-                assertThat(message["type"].asText()).isEqualTo(if (compact) "trade" else "update")
+                assertThat(message["type"].asString()).isEqualTo(if (compact) "trade" else "update")
                 assertThat(message["sequence"].asInt()).isEqualTo(index + 2)
                 val frame = message["payload"]
                 val trade = if (compact) frame["trade"] else frame["trades"][0]
@@ -141,9 +142,9 @@ class MarketSocketTest {
             val second = Interval.SECOND.start(System.currentTimeMillis()) + 1000
             for (i in 1..300) trade("ETHUSDT", 1000 + i, i, second)
             release.countDown()
-            assertThat(sent.poll(3, TimeUnit.SECONDS)["type"].asText()).isEqualTo("snapshot")
+            assertThat(sent.poll(3, TimeUnit.SECONDS)["type"].asString()).isEqualTo("snapshot")
             val recovery = sent.poll(3, TimeUnit.SECONDS)
-            assertThat(recovery["type"].asText()).isEqualTo("snapshot")
+            assertThat(recovery["type"].asString()).isEqualTo("snapshot")
             var bar = recovery["payload"]["candles"].last()
             while (bar["close"].asInt() < 300) {
                 val next = checkNotNull(sent.poll(3, TimeUnit.SECONDS))["payload"]

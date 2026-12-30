@@ -19,16 +19,16 @@ import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.patch
 import org.springframework.test.web.servlet.post
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
 import java.util.UUID
 
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MemberControllerTest {
     companion object {
-        @Container @JvmStatic val postgres = PostgreSQLContainer<Nothing>("postgres:17-alpine")
+        @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:17-alpine")
     }
 
     private lateinit var jdbc: JdbcClient

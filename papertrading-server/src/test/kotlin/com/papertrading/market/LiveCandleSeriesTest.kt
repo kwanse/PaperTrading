@@ -1,12 +1,12 @@
 package com.papertrading.market
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.api.LiveCandleSeries
 import com.papertrading.storage.*
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant

@@ -1,7 +1,5 @@
 package com.papertrading.trading
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.market.Book
 import com.papertrading.market.Level
 import com.papertrading.market.LiveMarket
@@ -15,13 +13,15 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
-import org.testcontainers.containers.PostgreSQLContainer
+import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.io.BufferedReader
 import java.net.CookieManager
 import java.net.CookiePolicy
@@ -31,6 +31,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -41,7 +42,7 @@ import java.util.concurrent.TimeUnit
     properties = ["market.enabled=false", "market.symbols=BTCUSDT", "server.shutdown=immediate"])
 class OrderStreamIntegrationTest {
     companion object {
-        @Container @JvmStatic val postgres = PostgreSQLContainer<Nothing>("postgres:17-alpine")
+        @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:17-alpine")
         @JvmStatic @DynamicPropertySource fun config(registry: DynamicPropertyRegistry) {
             registry.add("spring.datasource.url", postgres::getJdbcUrl)
             registry.add("spring.datasource.username", postgres::getUsername)
@@ -115,13 +116,13 @@ class OrderStreamIntegrationTest {
         assertThat(buy.statusCode()).isEqualTo(202)
         connect(owner).use { stream ->
             val initial = next(stream, portfolio = true).second
-            assertThat(initial["cashUsdt"].asText()).isEqualTo("9900")
+            assertThat(initial["cashUsdt"].asString()).isEqualTo("9900")
             rankings.refresh()
             Executors.newSingleThreadExecutor().use { worker ->
                 val refresh = transactions.execute {
                     jdbc.sql("LOCK TABLE paper_balances IN ACCESS EXCLUSIVE MODE").update()
                     val old = rankings.view("BTC", RankingBasis.TOTAL, RankingMetric.PROFIT)
-                    assertThat(old.rows.single().profitUsdt).isEqualTo(initial["profitUsdt"].asText())
+                    assertThat(old.rows.single().profitUsdt).isEqualTo(initial["profitUsdt"].asString())
                     val pending = worker.submit { rankings.refresh() }
                     org.awaitility.Awaitility.await().atMost(3, TimeUnit.SECONDS).until {
                         jdbc.sql("""
@@ -134,11 +135,11 @@ class OrderStreamIntegrationTest {
                     val levels = listOf(Level(120.toBigDecimal(), 10.toBigDecimal()))
                     market.symbol("BTCUSDT").put(Book(levels, levels, System.currentTimeMillis()))
                     val newer = next(stream, portfolio = true).second
-                    assertThat(newer["profitUsdt"].asText()).isEqualTo("19.76012")
+                    assertThat(newer["profitUsdt"].asString()).isEqualTo("19.76012")
                     val response = owner.send(request("trading/rankings?scope=BTC").GET().build(),
                         HttpResponse.BodyHandlers.ofString())
                     assertThat(response.statusCode()).isEqualTo(200)
-                    assertThat(mapper.readTree(response.body())["rows"][0]["profitUsdt"].asText())
+                    assertThat(mapper.readTree(response.body())["rows"][0]["profitUsdt"].asString())
                         .isEqualTo(old.rows.single().profitUsdt)
                     pending
                 }!!
@@ -160,26 +161,29 @@ class OrderStreamIntegrationTest {
         val reader = connect(owner)
         val first = reader.use {
             assertThat(next(it).second.size()).isZero()
-            assertThat(next(it, portfolio = true).second["cashUsdt"].asText()).isEqualTo("10000")
+            assertThat(next(it, portfolio = true).second["cashUsdt"].asString()).isEqualTo("10000")
             val ack = post(owner, "trading/orders",
                 """{"requestId":"$orderId","asset":"BTC","side":"BUY","quantity":"3","limitPriceUsdt":"100"}""")
             assertThat(ack.statusCode()).isEqualTo(202)
-            assertThat(mapper.readTree(ack.body()).fieldNames().asSequence().toList()).containsExactly("requestId")
-            assertThat(next(it).second["order"]["status"].asText()).isEqualTo("OPEN")
+            assertThat(mapper.readTree(ack.body()).propertyNames()).containsExactly("requestId")
+            val opened = next(it).second.required("order")
+            assertThat(opened.required("status").asString()).isEqualTo("OPEN")
+            val submittedAt = Instant.parse(opened.required("submittedAt").asString())
+            assertThat(Instant.parse(opened.required("settledAt").asString())).isEqualTo(submittedAt)
             next(it).also { event ->
-                assertThat(event.second["order"]["quantity"].asText()).isEqualTo("1")
-                assertThat(event.second["order"]["status"].asText()).isEqualTo("PARTIALLY_FILLED")
+                assertThat(event.second["order"]["quantity"].asString()).isEqualTo("1")
+                assertThat(event.second["order"]["status"].asString()).isEqualTo("PARTIALLY_FILLED")
             }
         }
         depth("1.5")
         connect(owner, first.first).use {
             val second = next(it)
-            assertThat(second.second["order"]["quantity"].asText()).isEqualTo("1.5")
+            assertThat(second.second["order"]["quantity"].asString()).isEqualTo("1.5")
             val cancel = request("trading/orders/$orderId").DELETE().build()
             assertThat(owner.send(cancel, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200)
             val canceled = next(it).second["order"]
-            assertThat(canceled["status"].asText()).isEqualTo("CANCELED")
-            assertThat(canceled["canceledQuantity"].asText()).isEqualTo("1.5")
+            assertThat(canceled["status"].asString()).isEqualTo("CANCELED")
+            assertThat(canceled["canceledQuantity"].asString()).isEqualTo("1.5")
         }
         connect(outsider, first.first).use { assertThat(next(it).second.size()).isZero() }
         assertThat(metrics.get("paper.trading.book.to.commit").timer().count()).isGreaterThanOrEqualTo(2)

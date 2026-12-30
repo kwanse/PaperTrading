@@ -1,10 +1,10 @@
 package com.papertrading.storage
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.market.*
 import jakarta.annotation.PreDestroy
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Path
 import java.time.Clock
 

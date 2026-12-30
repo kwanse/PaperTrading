@@ -1,6 +1,6 @@
 # papertrading-server
 
-Kotlin 2.1 / Spring Boot 3.5 / JDK 21 기반 시세 서버입니다.
+Kotlin 2.3 / Spring Boot 4.1 / JDK 21 기반 시세 서버입니다.
 공개 시장 데이터만 사용하며 거래소 API 키는 필요하지 않습니다.
 
 ## 실행

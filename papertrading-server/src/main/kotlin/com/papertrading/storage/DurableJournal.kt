@@ -1,6 +1,5 @@
 package com.papertrading.storage
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.market.JournalEntry
 import com.papertrading.market.JournalRecord
@@ -10,6 +9,7 @@ import org.rocksdb.RocksDB
 import org.rocksdb.WriteBatch
 import org.rocksdb.WriteOptions
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
