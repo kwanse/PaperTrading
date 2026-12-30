@@ -1,0 +1,163 @@
+name: Paper Trading
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: papertrading-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      web: ${{ steps.changes.outputs.web }}
+      server: ${{ steps.changes.outputs.server }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash deploy/ci/changes.sh
+      - run: python3 -m unittest discover -s deploy/tests -v
+      - run: bash deploy/ci/scan.sh source
+
+  web:
+    needs: checks
+    if: needs.checks.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: papertrading-web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: papertrading-web/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high
+      - run: npm test
+      - run: VITE_MARKET_MODE=live npm run build
+      - run: tar -cf ../web.tar -C dist .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: web
+          path: web.tar
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  server:
+    needs: checks
+    if: needs.checks.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify wrapper and build
+        working-directory: papertrading-server
+        run: |
+          wrapper=7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172
+          echo "$wrapper  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+          ./gradlew --no-daemon test bootJar
+          mkdir ../backend
+          jar=$(find build/libs -name '*.jar' ! -name '*-plain.jar')
+          cp "$jar" ../backend/app.jar
+      - run: bash deploy/ci/scan.sh server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: server
+          path: backend/app.jar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  deploy:
+    needs: [checks, web, server]
+    if: >-
+      always() && !cancelled() &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      github.repository == 'kwanse/PaperTrading' && vars.DEPLOY_ENABLED == 'true' &&
+      needs.checks.result == 'success' &&
+      (needs.web.result == 'success' || needs.checks.outputs.web == 'false') &&
+      (needs.server.result == 'success' || needs.checks.outputs.server == 'false') &&
+      (needs.web.result == 'success' || needs.server.result == 'success')
+    permissions:
+      contents: read
+      id-token: write
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Mask infrastructure identifiers in public logs
+        env:
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+          BUCKET: ${{ vars.DEPLOY_BUCKET }}
+          ROLE: ${{ vars.AWS_ROLE_ARN }}
+        run: |
+          : "${INSTANCE:?Missing EC2_INSTANCE_ID}" "${BUCKET:?Missing DEPLOY_BUCKET}" "${ROLE:?Missing AWS_ROLE_ARN}"
+          echo "::add-mask::$INSTANCE"
+          echo "::add-mask::$BUCKET"
+          echo "::add-mask::$ROLE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/ci
+      - name: Reject stale reruns
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$tip" = "$GITHUB_SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.web.result == 'success'
+        with:
+          name: web
+          path: artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.server.result == 'success'
+        with:
+          name: server
+          path: artifacts
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: ap-northeast-2
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: papertrading-${{ github.run_id }}
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+      - name: Publish and wait for EC2
+        env:
+          BUCKET: ${{ vars.DEPLOY_BUCKET }}
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+          WEB: ${{ needs.checks.outputs.web }}
+          SERVER: ${{ needs.checks.outputs.server }}
+        run: bash deploy/ci/publish.sh

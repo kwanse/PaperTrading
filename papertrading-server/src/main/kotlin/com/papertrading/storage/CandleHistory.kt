@@ -28,7 +28,7 @@ class CandleHistory(
 
     fun page(query: CandleQuery): List<Bar> {
         if (!properties.dailyArchive) return store.page(query)
-        return pageSince(query, historyCutoff(query.key.currency, clock.instant()), ::readPack)
+        return pageSince(query, historyCutoff(query.key.currency, clock.instant()), null)
     }
 
     fun livePage(query: CandleQuery): List<Bar> {
@@ -45,7 +45,7 @@ class CandleHistory(
     }
 
     private fun pageSince(query: CandleQuery, cutoff: Long,
-        loadPack: (PackInterval) -> List<Bar> = { key -> packedBars.get(key, ::readPack) }): List<Bar> {
+        loadPack: ((PackInterval) -> List<Bar>)? = { key -> packedBars.get(key, ::readPack) }): List<Bar> {
         if (query.before <= cutoff) return emptyList()
         if (query.key.interval != Interval.WEEK) return readDays(query, cutoff, loadPack)
         val weekEnd = Interval.WEEK.start(query.before - 1) + 7 * DAY_MILLIS
@@ -54,7 +54,7 @@ class CandleHistory(
             .filter { it.time >= cutoff }.takeLast(query.limit)
     }
 
-    private fun readDays(query: CandleQuery, cutoff: Long, loadPack: (PackInterval) -> List<Bar>): List<Bar> {
+    private fun readDays(query: CandleQuery, cutoff: Long, loadPack: ((PackInterval) -> List<Bar>)?): List<Bar> {
         val today = liveFrom(clock.millis())
         val (local, packs) = store.disk.view { view ->
             val current = todayBars(view, query, today, maxOf(today, cutoff))
@@ -70,10 +70,12 @@ class CandleHistory(
         }
         if (packs.isEmpty()) return local
         val result = ArrayDeque(local)
-        for (pack in packs) {
+        val page = ArchivePage(objects, packs)
+        for ((index, pack) in packs.withIndex()) {
             try {
                 val key = PackInterval(pack, query.key.interval, query.key.currency)
-                val bars = loadPack(key)
+                val remaining = query.limit - result.size
+                val bars = loadPack?.invoke(key) ?: decode(key, page.read(index, remaining, key.interval))
                 for (bar in bars.asReversed()) {
                     if (bar.time in cutoff until query.before) result.addFirst(bar)
                     if (result.size == query.limit) return result.toList()
@@ -86,8 +88,10 @@ class CandleHistory(
         return result.toList()
     }
 
-    private fun readPack(key: PackInterval): List<Bar> {
-        val bytes = objects.read(key.pack) ?: return emptyList()
+    private fun readPack(key: PackInterval) = decode(key, objects.read(key.pack))
+
+    private fun decode(key: PackInterval, bytes: ByteArray?): List<Bar> {
+        if (bytes == null) return emptyList()
         val seconds = mutableListOf<Bar>()
         DailyCandleCodec.decode(key.pack.key.day, bytes, seconds::add)
         val bars = if (key.currency == QuoteCurrency.USDT) seconds

@@ -1,9 +1,9 @@
 package com.papertrading.exchange
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.papertrading.market.*
 import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -13,9 +13,9 @@ import java.time.Duration
 fun epochMillis(value: Long): Long = if (value >= 100_000_000_000_000L) value / 1000 else value
 
 fun binanceBar(row: JsonNode): Bar = Bar(
-    epochMillis(row[0].asLong()), row[1].asText().toBigDecimal(), row[2].asText().toBigDecimal(),
-    row[3].asText().toBigDecimal(), row[4].asText().toBigDecimal(), row[5].asText().toBigDecimal(),
-    row[7].asText().toBigDecimal(),
+    epochMillis(row[0].asLong()), row[1].asString().toBigDecimal(), row[2].asString().toBigDecimal(),
+    row[3].asString().toBigDecimal(), row[4].asString().toBigDecimal(), row[5].asString().toBigDecimal(),
+    row[7].asString().toBigDecimal(),
 )
 
 fun archiveBar(line: String): Bar? {
@@ -41,7 +41,7 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
     fun candles(symbol: String, range: LongRange, limit: Int = 1000): List<Bar> {
         val url = "https://data-api.binance.vision/api/v3/klines?symbol=$symbol&interval=1s" +
             "&startTime=${range.first}&endTime=${range.last}&limit=$limit"
-        return get(url, binanceGate).map(::binanceBar)
+        return get(url, binanceGate).values().map(::binanceBar)
     }
 
     fun trades(symbol: String): JsonNode = get(
@@ -57,7 +57,7 @@ class ExchangeRest(private val client: HttpClient, private val mapper: ObjectMap
             gate.defer(seconds * 1000)
         }
         check(response.statusCode() == 200) { "거래소 REST HTTP ${response.statusCode()}: ${request.uri().host}" }
-        return mapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        return mapper.reader().with(tools.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .readTree(response.body())
     }
 }
@@ -73,7 +73,7 @@ class RequestGate(private val intervalMillis: Long) {
 }
 
 internal fun activeUsdtSymbols(exchange: JsonNode): List<String> = exchange.required("symbols")
-    .filter { it["quoteAsset"].asText() == "USDT" && it["status"].asText() == "TRADING"
+    .filter { it["quoteAsset"].asString() == "USDT" && it["status"].asString() == "TRADING"
         && it["isSpotTradingAllowed"].asBoolean() }
-    .map { it["symbol"].asText().also { symbol -> require(com.papertrading.isUsdtSymbol(symbol)) } }
+    .map { it["symbol"].asString().also { symbol -> require(com.papertrading.isUsdtSymbol(symbol)) } }
     .distinct().sorted().also { check(it.isNotEmpty()) { "활성 USDT 현물 목록이 비어 있습니다" } }

@@ -1,6 +1,5 @@
 package com.papertrading.market
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.MarketProperties
 import com.papertrading.exchange.ExchangeRest
 import com.papertrading.exchange.MarketCatalog
@@ -10,6 +9,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.mockito.Mockito
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant

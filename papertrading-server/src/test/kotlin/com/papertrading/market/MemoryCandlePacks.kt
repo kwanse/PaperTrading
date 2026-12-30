@@ -11,5 +11,6 @@ internal class MemoryCandlePacks : CandleObjectStorage {
         return checksum
     }
 
+    override fun delete(key: CandleObjectKey) { objects.keys.removeIf { it.key == key } }
     override fun read(pack: CandlePack) = objects[pack]
 }

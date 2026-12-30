@@ -1,0 +1,32 @@
+[Unit]
+Description=Paper Trading API
+Wants=network-online.target postgresql.service
+After=network-online.target postgresql.service
+
+[Service]
+User=papertrading
+Group=papertrading
+EnvironmentFile=/etc/papertrading.env
+WorkingDirectory=/var/lib/papertrading
+ExecStart=/usr/bin/java -Xms256m -XX:MaxRAMPercentage=40 -jar /opt/papertrading/current/app.jar \
+    --spring.config.location=classpath:/application.yml --server.address=127.0.0.1 --server.port=8080
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+SuccessExitStatus=143
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/papertrading
+CapabilityBoundingSet=
+IPAddressDeny=169.254.169.254/32
+IPAddressDeny=fd00:ec2::254/128
+
+[Install]
+WantedBy=multi-user.target

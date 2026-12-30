@@ -19,7 +19,7 @@ class DailyCandleArchiveTest {
         val oldClock = Clock.fixed(Instant.ofEpochMilli(midnight - 1000), ZoneOffset.UTC)
         val newClock = Clock.offset(oldClock, java.time.Duration.ofSeconds(3))
         val props = MarketProperties(candlePath = directory.resolve("candles").toString())
-        val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()
+        val mapper = tools.jackson.module.kotlin.jacksonObjectMapper()
         var store = CandleStore(props, mapper, oldClock)
         try {
             val mock = MemoryCandlePacks()

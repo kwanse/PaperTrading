@@ -1,11 +1,10 @@
 package com.papertrading.trading
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.papertrading.exchange.MarketCatalog
 import com.papertrading.market.Book
 import com.papertrading.market.Level
-import com.papertrading.market.QuoteCurrency
 import com.papertrading.market.LiveMarket
+import com.papertrading.market.QuoteCurrency
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -19,9 +18,10 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.server.ResponseStatusException
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PaperTradingTest {
     companion object {
-        @Container @JvmStatic val postgres = PostgreSQLContainer<Nothing>("postgres:17-alpine")
+        @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:17-alpine")
     }
 
     private val clock = object : Clock() {
@@ -63,7 +63,7 @@ class PaperTradingTest {
         val catalog = Mockito.mock(MarketCatalog::class.java)
         Mockito.`when`(catalog.contains("BTCUSDT")).thenReturn(true)
         Mockito.`when`(catalog.symbols).thenReturn(listOf("BTCUSDT"))
-        val mapper = jacksonObjectMapper().findAndRegisterModules()
+        val mapper = jacksonObjectMapper()
         transactions = TransactionTemplate(DataSourceTransactionManager(source))
         quotes = TradingQuotes(market, catalog, clock)
         orders = PaperOrders(jdbc, balances, quotes, transactions, OrderLedger(jdbc, mapper), clock)
