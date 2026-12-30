@@ -132,8 +132,6 @@ df -h /var/lib/papertrading
 ## 보안 검사
 
 npm audit, Trivy 비밀정보 검사와 JAR의 HIGH·CRITICAL 검사를 수행한다.
-Spring MVC 6.2.19에서 [XSLT 화면](https://spring.io/security/cve-2026-47884/)과
-[SSE 화면 조각](https://spring.io/security/cve-2026-47890/) 경고는 현재 API에서 해당 기능을 쓰지 않아
-2027-03-01 전까지 경고로 표시한다. 버전 변경, 화면 렌더링 코드 감지 또는 기한 경과 시 다시 차단한다.
-검사기와 의존성 업데이트 시 체크섬과 예외를 검토한다.
+JAR에서 HIGH·CRITICAL 취약점이 발견되거나 Java 의존성을 식별하지 못하면 배포를 중단한다.
+검사기와 의존성을 업데이트할 때 체크섬을 검토한다.
 백업, EBS 스냅샷, Nginx 인증서 갱신 상태와 GitHub 저장소 보호 설정은 운영자가 별도로 관리한다.
