@@ -8,6 +8,7 @@ import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -22,6 +23,7 @@ interface CandleObjectStorage {
     /** A successful PUT returns the SHA-256 of the bytes received at this key. */
     fun put(key: CandleObjectKey, bytes: ByteArray): String
     fun read(pack: CandlePack): ByteArray?
+    fun readRange(packs: List<CandlePack>): List<ByteArray?> = packs.map(::read)
     fun delete(key: CandleObjectKey)
 }
 
@@ -59,6 +61,35 @@ class PackCandleObjectStorage(properties: MarketProperties, private val http: Ht
             }
             404 -> null
             else -> throw IOException("PackStorage GET ${pack.key}: HTTP $status")
+        }
+    }
+
+    override fun readRange(packs: List<CandlePack>): List<ByteArray> {
+        val key = packs.first().key
+        val first = requireNotNull(key.blockNo)
+        require(packs.indices.all { i ->
+            val current = packs[i].key
+            current.symbol == key.symbol && current.blockNo == first + i
+        })
+        val query = "&first=$first&count=${packs.size}"
+        val request = request("", "candles/${key.symbol}", query).GET().build()
+        val response = http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+        if (response.statusCode() != 200) throw IOException("PackStorage range HTTP ${response.statusCode()}")
+        return decodeRange(packs, response.body())
+    }
+
+    internal fun decodeRange(packs: List<CandlePack>, body: ByteArray): List<ByteArray> {
+        val buffer = ByteBuffer.wrap(body)
+        if (buffer.remaining() < packs.size * Int.SIZE_BYTES) throw IOException("PackStorage 길이 표 누락")
+        val sizes = IntArray(packs.size) { buffer.int }
+        if (sizes.any { it < 0 } || sizes.sumOf { it.toLong() } != buffer.remaining().toLong()) {
+            throw IOException("PackStorage 범위 길이 불일치")
+        }
+        return packs.mapIndexed { i, pack ->
+            val bytes = ByteArray(sizes[i])
+            buffer.get(bytes)
+            if (sha256(bytes) != pack.checksum) throw IOException("PackStorage 체크섬 불일치: ${pack.key}")
+            bytes
         }
     }
 

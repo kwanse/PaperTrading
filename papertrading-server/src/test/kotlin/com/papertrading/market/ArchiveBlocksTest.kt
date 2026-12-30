@@ -52,6 +52,37 @@ class ArchiveBlocksTest {
         }
     }
 
+    @Test fun `daily history combines a legacy receipt and a sequential range using the persisted catalog`() {
+        val later = Clock.offset(clock, java.time.Duration.ofDays(4))
+        val memory = MemoryCandlePacks()
+        val requests = mutableListOf<List<Long?>>()
+        val transport = object : CandleObjectStorage by memory {
+            override fun readRange(packs: List<CandlePack>): List<ByteArray?> {
+                requests += packs.map { it.key.blockNo }
+                return packs.map(memory::read)
+            }
+        }
+        CandleStore(props, jacksonObjectMapper(), later).use { store ->
+            repeat(4) { i ->
+                val time = day + DAY_MILLIS * i
+                val price = (i + 1).toBigDecimal()
+                val bar = Bar(time, price, price, price, price, price, price)
+                val block = if (i == 0) null else i - 1L
+                val objectKey = CandleObjectKey(key.symbol, time, block)
+                val checksum = memory.put(objectKey, DailyCandleCodec.encode(time, sequenceOf(bar)))
+                val receipt = if (block == null) checksum else "$block:$checksum"
+                store.disk.update { it.put("pack/${key.symbol}/${stamp(time)}", receipt.bytes()) }
+            }
+        }
+        CandleStore(props, jacksonObjectMapper(), later).use { store ->
+            val history = CandleHistory(store, transport, props, later)
+            val candle = CandleKey(key.symbol, QuoteCurrency.USDT, Interval.DAY)
+            val bars = history.page(CandleQuery(candle, later.millis(), 4))
+            assertThat(bars.map { it.close.toInt() }).containsExactly(1, 2, 3, 4)
+            assertThat(requests).isEqualTo(listOf(listOf(0L, 1L, 2L)))
+        }
+    }
+
     private fun verifyExpiry(store: CandleStore, storage: MemoryCandlePacks) {
         val blocks = ArchiveBlocks(store)
         val deleted = mutableListOf<Long>()
