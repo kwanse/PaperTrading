@@ -20,7 +20,7 @@ dependencies {
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.rocksdb:rocksdbjni:9.10.0")
-    implementation("com.github.luben:zstd-jni:1.5.7-6")
+    implementation("com.github.luben:zstd-jni:1.6.0-3")
     implementation("org.postgresql:postgresql")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-database-postgresql")
