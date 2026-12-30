@@ -2,6 +2,13 @@
 .env
 .env.*
 !.env.example
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+__pycache__/
 !.env.*.example
 
 # Frontend dependencies and build output
