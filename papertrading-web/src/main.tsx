@@ -8,7 +8,7 @@ import './features/market/exchange.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter>
       <MarketCatalogProvider><App /></MarketCatalogProvider>
     </BrowserRouter>
   </React.StrictMode>,
